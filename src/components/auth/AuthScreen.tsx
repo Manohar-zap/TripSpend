@@ -141,7 +141,7 @@ export function AuthScreen() {
       </div>
 
       {/* Right Auth Form Panel */}
-      <div
+      <main
         className="flex-1 flex items-start lg:items-center justify-center p-4 sm:p-8 lg:p-10 -mt-4 lg:mt-0 relative z-20"
         style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom))' }}
       >
@@ -234,13 +234,13 @@ export function AuthScreen() {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="At least 6 characters"
                     required
-                    className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
+                    className="w-full pl-10 pr-12 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPass((v) => !v)}
                     aria-label={showPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--ts-text-muted)] hover:text-[var(--ts-text)] cursor-pointer"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 rounded-lg flex items-center justify-center text-[var(--ts-text-muted)] hover:text-[var(--ts-text)] cursor-pointer"
                   >
                     {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -339,7 +339,7 @@ export function AuthScreen() {
                     setNotice(null);
                     setMode('signup');
                   }}
-                  className="text-[#44C47D] hover:underline cursor-pointer"
+                  className="text-[#44C47D] hover:underline py-1.5 cursor-pointer"
                 >
                   Create new account
                 </button>
@@ -351,7 +351,7 @@ export function AuthScreen() {
                       setNotice(null);
                       setMode('forgot');
                     }}
-                    className="text-[var(--ts-text-muted)] hover:text-[var(--ts-text)] cursor-pointer"
+                    className="text-[var(--ts-text-muted)] hover:text-[var(--ts-text)] py-1.5 cursor-pointer"
                   >
                     Forgot password?
                   </button>
@@ -365,14 +365,14 @@ export function AuthScreen() {
                   setNotice(null);
                   setMode('login');
                 }}
-                className="text-[#44C47D] hover:underline cursor-pointer"
+                className="text-[#44C47D] hover:underline py-1.5 cursor-pointer"
               >
                 ← Back to sign in
               </button>
             )}
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

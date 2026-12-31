@@ -1,0 +1,15 @@
+# TripSpend
+
+> Responsive group travel expense tracker for splitting trip costs, tracking budgets, and settling balances transparently with friends.
+
+## Core Capabilities
+- Authentication via Email/Password and Google OAuth powered by Supabase Auth
+- Multi-trip management with custom budgets, currencies, cover images, and shareable invite links
+- Expense splitting across Equal, Custom, Percentage, and Share-based methods with receipt image uploads
+- Minimum-transfer debt simplification, settlement tracking, and duplicate-submission protection
+- Recharts analytics (category donut, daily spending bar, paid vs. share comparison, cumulative trend)
+- Printable trip reports and CSV expense export
+
+## Links
+- [TripSpend Web App](https://tripspend-rho.vercel.app/)
+- [Source Code (GitHub)](https://github.com/Manohar-zap/TripSpend)
