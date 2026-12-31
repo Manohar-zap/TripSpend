@@ -199,7 +199,9 @@ export function ToastContainer({
 }) {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed top-4 right-4 z-[80] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none no-print">
+    <div
+      className="fixed right-3 sm:right-4 z-[80] flex flex-col gap-2 max-w-sm w-[calc(100vw-1.5rem)] sm:w-[calc(100vw-2rem)] pointer-events-none no-print top-[calc(4.25rem+env(safe-area-inset-top))] sm:top-4"
+    >
       {toasts.map((toast) => (
         <div
           key={toast.id}

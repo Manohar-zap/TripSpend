@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Cloud, LogOut, Moon, ShieldCheck, Sun, Trash2 } from 'lucide-react';
 import { useTripSpend } from '../../context/TripSpendContext';
 import { CURRENCIES, formatMoney } from '../../lib/currencies';
@@ -22,6 +22,12 @@ export function ProfileView() {
     state.currentUser.defaultCurrency
   );
   const [clearOpen, setClearOpen] = useState(false);
+
+  useEffect(() => {
+    setName(state.currentUser.name);
+    setEmail(state.currentUser.email);
+    setDefaultCurrency(state.currentUser.defaultCurrency);
+  }, [state.currentUser.name, state.currentUser.email, state.currentUser.defaultCurrency]);
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();

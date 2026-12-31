@@ -107,12 +107,15 @@ function TripSpendShell() {
     const pendingCode = sessionStorage.getItem('tripspend_pending_invite');
     if (!pendingCode) return;
     sessionStorage.removeItem('tripspend_pending_invite');
-    const res = joinTripByCode(pendingCode);
-    if (!res.ok) {
-      pushToast(res.error ?? 'Invalid invite link', 'error');
-    } else if (res.tripName && res.tripName !== 'Invited Trip') {
-      pushToast(`Joined trip "${res.tripName}" via invite link!`);
-    }
+    void joinTripByCode(pendingCode).then((res) => {
+      if (!res.ok) {
+        pushToast(res.error ?? 'Invalid invite link', 'error');
+      } else {
+        pushToast(
+          res.tripName ? `Joined trip "${res.tripName}" via invite link!` : 'Joined trip via invite link!'
+        );
+      }
+    });
   }, [state.isAuthenticated, isCloudLoading, joinTripByCode, pushToast]);
 
   // Reset category filter when switching trips

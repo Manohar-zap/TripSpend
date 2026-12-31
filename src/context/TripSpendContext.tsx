@@ -118,13 +118,13 @@ interface TripSpendContextValue {
   // Members & Invitations
   addMember: (tripId: string, data: { name: string; email?: string; role?: MemberRole }) => void;
   updateMemberRole: (memberId: string, role: MemberRole) => void;
-  removeMember: (memberId: string) => { ok: boolean; error?: string };
+  removeMember: (memberId: string) => Promise<{ ok: boolean; error?: string; blockers?: string[] }>;
   createInvitation: (tripId: string, email?: string, role?: MemberRole) => Invitation;
   revokeInvitation: (inviteId: string) => void;
   joinTripByCode: (
     code: string,
     memberName?: string
-  ) => { ok: boolean; error?: string; tripName?: string };
+  ) => Promise<{ ok: boolean; error?: string; tripName?: string; tripId?: string }>;
 
   // Expenses
   addExpense: (input: ExpenseInput) => { ok: boolean; error?: string; expense?: Expense };
@@ -229,7 +229,7 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
+    }, type === 'error' ? 5200 : 3400);
   }, []);
 
   const syncFromCloud = useCallback(
@@ -728,15 +728,26 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         trips: prev.trips.map((t) => (t.id === tripId ? { ...t, currency } : t)),
       }));
       if (supabase) {
-        void supabase.from('trips').update({ currency }).eq('id', tripId);
+        void supabase
+          .from('trips')
+          .update({ currency })
+          .eq('id', tripId)
+          .select('id')
+          .then(({ data, error }) => {
+            if (error || !data || data.length === 0) {
+              pushToast(error?.message || 'Only trip admins can change the currency.', 'error');
+              if (state.currentUser.id) void syncFromCloud(state.currentUser.id);
+            }
+          });
       }
       pushToast(`Display currency switched to ${currency}`, 'info');
     },
-    [pushToast]
+    [pushToast, state.currentUser.id, syncFromCloud]
   );
 
   const deleteTrip = useCallback(
     (tripId: string) => {
+      const snapshot = state;
       setState((prev) => {
         const remainingTrips = prev.trips.filter((t) => t.id !== tripId);
         return {
@@ -757,13 +768,20 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
           .from('trips')
           .delete()
           .eq('id', tripId)
-          .then(({ error }) => {
-            if (error) pushToast(error.message, 'error');
+          .select('id')
+          .then(({ data, error }) => {
+            if (error || !data || data.length === 0) {
+              setState(snapshot);
+              pushToast(error?.message || 'Only trip admins can delete this trip.', 'error');
+              return;
+            }
+            pushToast('Trip deleted', 'info');
           });
+        return;
       }
       pushToast('Trip deleted', 'info');
     },
-    [pushToast]
+    [pushToast, state]
   );
 
   const addMember = useCallback(
@@ -834,56 +852,155 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
 
   const updateMemberRole = useCallback(
     (memberId: string, role: MemberRole) => {
+      const prevRole = state.members.find((m) => m.id === memberId)?.role;
       setState((prev) => ({
         ...prev,
         members: prev.members.map((m) => (m.id === memberId ? { ...m, role } : m)),
       }));
       if (supabase) {
-        void supabase.from('trip_members').update({ role }).eq('id', memberId);
+        void supabase
+          .from('trip_members')
+          .update({ role })
+          .eq('id', memberId)
+          .select('id')
+          .then(({ data, error }) => {
+            if (error || !data || data.length === 0) {
+              if (prevRole) {
+                setState((prev) => ({
+                  ...prev,
+                  members: prev.members.map((m) =>
+                    m.id === memberId ? { ...m, role: prevRole } : m
+                  ),
+                }));
+              }
+              pushToast(error?.message || 'Only trip admins can change member roles.', 'error');
+              return;
+            }
+            pushToast(`Member role updated to ${role}`);
+          });
+        return;
       }
       pushToast(`Member role updated to ${role}`);
     },
-    [pushToast]
+    [pushToast, state.members]
   );
 
   const removeMember = useCallback(
-    (memberId: string): { ok: boolean; error?: string } => {
-      const usedInExpense = state.expenses.some(
-        (e) =>
-          e.paidByMemberId === memberId ||
-          e.participants.some((p) => p.memberId === memberId)
-      );
-      if (usedInExpense) {
+    async (
+      memberId: string
+    ): Promise<{ ok: boolean; error?: string; blockers?: string[] }> => {
+      const member = state.members.find((m) => m.id === memberId);
+      if (!member) {
+        return { ok: false, error: 'Member not found.' };
+      }
+
+      const tripObj = state.trips.find((t) => t.id === member.tripId);
+      const sameTripMembers = state.members.filter((m) => m.tripId === member.tripId);
+      if (sameTripMembers.length <= 1) {
         return {
           ok: false,
-          error: 'Cannot remove a member who is part of existing expenses. Update or delete those expenses first.',
+          error: 'A trip must have at least one member. Delete the trip instead if you no longer need it.',
         };
       }
-      const member = state.members.find((m) => m.id === memberId);
+
+      // Check admin permissions upfront on client (RLS also enforces on server)
+      const meInTrip = sameTripMembers.find((m) => m.userId === state.currentUser.id);
+      const amAdmin =
+        !isSupabaseConfigured ||
+        meInTrip?.role === 'admin' ||
+        tripObj?.createdBy === state.currentUser.id;
+      if (!amAdmin) {
+        return {
+          ok: false,
+          error: 'Only a trip admin can remove members from this trip.',
+        };
+      }
+
+      // Check linked expenses
+      const linkedExpenses = state.expenses.filter(
+        (e) =>
+          e.tripId === member.tripId &&
+          (e.paidByMemberId === memberId ||
+            e.participants.some((p) => p.memberId === memberId))
+      );
+      // Check linked settlements
+      const linkedSettlements = state.settlements.filter(
+        (s) =>
+          s.tripId === member.tripId &&
+          (s.fromMemberId === memberId || s.toMemberId === memberId)
+      );
+
+      if (linkedExpenses.length > 0 || linkedSettlements.length > 0) {
+        const blockers: string[] = [];
+        for (const e of linkedExpenses.slice(0, 6)) {
+          blockers.push(
+            `Expense: "${e.title}" (${e.paidByMemberId === memberId ? 'payer' : 'participant'})`
+          );
+        }
+        if (linkedExpenses.length > 6) {
+          blockers.push(`...and ${linkedExpenses.length - 6} more expense(s)`);
+        }
+        if (linkedSettlements.length > 0) {
+          blockers.push(`${linkedSettlements.length} settlement record(s)`);
+        }
+        return {
+          ok: false,
+          error: `${member.name} is still part of existing records. Edit or remove those first so balances stay accurate.`,
+          blockers,
+        };
+      }
+
+      // Delete from Supabase first (with select('id') to catch silent RLS 0-row deletes!)
+      if (supabase) {
+        const { data, error } = await supabase
+          .from('trip_members')
+          .delete()
+          .eq('id', memberId)
+          .select('id');
+
+        if (error) {
+          return {
+            ok: false,
+            error: error.message.includes('foreign key')
+              ? `${member.name} is still referenced by expenses or settlements in the database.`
+              : error.message,
+          };
+        }
+        if (!data || data.length === 0) {
+          return {
+            ok: false,
+            error: 'Could not remove member. Only trip admins have permission to remove members.',
+          };
+        }
+
+        void supabase.from('activity_logs').insert({
+          trip_id: member.tripId,
+          actor_name: state.currentUser.name,
+          actor_id: state.currentUser.id || null,
+          action_type: 'member_removed',
+          summary: `Removed ${member.name} from trip`,
+        });
+      }
+
       setState((prev) => ({
         ...prev,
         members: prev.members.filter((m) => m.id !== memberId),
-        activities: member
-          ? [
-              {
-                id: makeId('act'),
-                tripId: member.tripId,
-                actorName: prev.currentUser.name,
-                actionType: 'member_removed',
-                summary: `Removed ${member.name} from trip`,
-                createdAt: new Date().toISOString(),
-              },
-              ...prev.activities,
-            ]
-          : prev.activities,
+        activities: [
+          {
+            id: makeId('act'),
+            tripId: member.tripId,
+            actorName: prev.currentUser.name,
+            actionType: 'member_removed',
+            summary: `Removed ${member.name} from trip`,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.activities,
+        ],
       }));
-      if (supabase) {
-        void supabase.from('trip_members').delete().eq('id', memberId);
-      }
-      pushToast('Member removed', 'info');
+      pushToast(`${member.name} removed from trip`, 'info');
       return { ok: true };
     },
-    [pushToast, state.expenses, state.members]
+    [pushToast, state.currentUser.id, state.currentUser.name, state.expenses, state.members, state.settlements, state.trips]
   );
 
   const createInvitation = useCallback(
@@ -904,15 +1021,26 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         invitations: [invite, ...prev.invitations],
       }));
       if (supabase && state.currentUser.id) {
-        void supabase.from('invitations').insert({
-          id,
-          trip_id: tripId,
-          invite_code: code,
-          invited_email: invite.invitedEmail ?? null,
-          role,
-          status: 'pending',
-          created_by: state.currentUser.id,
-        });
+        void supabase
+          .from('invitations')
+          .insert({
+            id,
+            trip_id: tripId,
+            invite_code: code,
+            invited_email: invite.invitedEmail ?? null,
+            role,
+            status: 'pending',
+            created_by: state.currentUser.id,
+          })
+          .then(({ error }) => {
+            if (error) {
+              setState((prev) => ({
+                ...prev,
+                invitations: prev.invitations.filter((i) => i.id !== id),
+              }));
+              pushToast(error.message, 'error');
+            }
+          });
       }
       pushToast(`Invite code ${code} created`);
       return invite;
@@ -922,6 +1050,7 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
 
   const revokeInvitation = useCallback(
     (inviteId: string) => {
+      const prevInv = state.invitations.find((i) => i.id === inviteId);
       setState((prev) => ({
         ...prev,
         invitations: prev.invitations.map((i) =>
@@ -929,33 +1058,57 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       if (supabase) {
-        void supabase.from('invitations').update({ status: 'revoked' }).eq('id', inviteId);
+        void supabase
+          .from('invitations')
+          .update({ status: 'revoked' })
+          .eq('id', inviteId)
+          .select('id')
+          .then(({ data, error }) => {
+            if (error || !data || data.length === 0) {
+              if (prevInv) {
+                setState((prev) => ({
+                  ...prev,
+                  invitations: prev.invitations.map((i) =>
+                    i.id === inviteId ? prevInv : i
+                  ),
+                }));
+              }
+              pushToast(error?.message || 'Only trip admins can revoke invites.', 'error');
+              return;
+            }
+            pushToast('Invitation revoked', 'info');
+          });
+        return;
       }
       pushToast('Invitation revoked', 'info');
     },
-    [pushToast]
+    [pushToast, state.invitations]
   );
 
   const joinTripByCode = useCallback(
-    (code: string, memberName?: string): { ok: boolean; error?: string; tripName?: string } => {
+    async (
+      code: string,
+      memberName?: string
+    ): Promise<{ ok: boolean; error?: string; tripName?: string; tripId?: string }> => {
       const normalized = code.trim().toUpperCase();
+      if (!normalized) {
+        return { ok: false, error: 'Please enter an invite code.' };
+      }
+
       if (supabase && state.currentUser.id) {
-        void (async () => {
-          const { data: joinedTripId, error } = await supabase.rpc('join_trip_by_invite_code', {
-            p_code: normalized,
-            p_display_name: memberName?.trim() || state.currentUser.name,
-          });
-          if (error) {
-            pushToast(error.message, 'error');
-            return;
-          }
-          await syncFromCloud(state.currentUser.id);
-          if (joinedTripId) {
-            setState((prev) => ({ ...prev, activeTripId: String(joinedTripId) }));
-          }
-          pushToast('Joined trip successfully!');
-        })();
-        return { ok: true, tripName: 'Invited Trip' };
+        const { data: joinedTripId, error } = await supabase.rpc('join_trip_by_invite_code', {
+          p_code: normalized,
+          p_display_name: memberName?.trim() || state.currentUser.name,
+        });
+        if (error) {
+          return { ok: false, error: error.message };
+        }
+        await syncFromCloud(state.currentUser.id);
+        const tripIdStr = joinedTripId ? String(joinedTripId) : undefined;
+        if (tripIdStr) {
+          setState((prev) => ({ ...prev, activeTripId: tripIdStr }));
+        }
+        return { ok: true, tripId: tripIdStr };
       }
 
       const invite = state.invitations.find(
@@ -980,9 +1133,9 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
           i.id === invite.id ? { ...i, status: 'accepted' } : i
         ),
       }));
-      return { ok: true, tripName: trip.name };
+      return { ok: true, tripName: trip.name, tripId: trip.id };
     },
-    [addMember, pushToast, state.currentUser, state.invitations, state.trips, syncFromCloud]
+    [addMember, state.currentUser, state.invitations, state.trips, syncFromCloud]
   );
 
   const addExpense = useCallback(
@@ -1078,7 +1231,7 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
               idempotency_key: key,
             });
             if (eErr) throw eErr;
-            await supabase.from('expense_participants').insert(
+            const { error: pErr } = await supabase.from('expense_participants').insert(
               expense.participants.map((p) => ({
                 expense_id: expenseId,
                 member_id: p.memberId,
@@ -1087,6 +1240,7 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
                 share_weight: p.shares ?? null,
               }))
             );
+            if (pErr) throw pErr;
             await supabase.from('activity_logs').insert({
               trip_id: activeTrip.id,
               actor_name: payerName,
@@ -1096,6 +1250,7 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
             });
           } catch (err) {
             pushToast(err instanceof Error ? err.message : 'Failed to save expense', 'error');
+            if (state.currentUser.id) void syncFromCloud(state.currentUser.id);
           }
         })();
       }
@@ -1103,7 +1258,7 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
       pushToast(`Added ${expense.title} (${amtLabel})`);
       return { ok: true, expense };
     },
-    [activeTrip, pushToast, state.currentUser.id, state.currentUser.name, state.expenses, state.members]
+    [activeTrip, pushToast, state.currentUser.id, state.currentUser.name, state.expenses, state.members, syncFromCloud]
   );
 
   const updateExpense = useCallback(
@@ -1179,8 +1334,12 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
               })
               .eq('id', expenseId);
             if (error) throw error;
-            await supabase.from('expense_participants').delete().eq('expense_id', expenseId);
-            await supabase.from('expense_participants').insert(
+            const { error: delErr } = await supabase
+              .from('expense_participants')
+              .delete()
+              .eq('expense_id', expenseId);
+            if (delErr) throw delErr;
+            const { error: insErr } = await supabase.from('expense_participants').insert(
               input.participants.map((p) => ({
                 expense_id: expenseId,
                 member_id: p.memberId,
@@ -1189,15 +1348,17 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
                 share_weight: p.shares ?? null,
               }))
             );
+            if (insErr) throw insErr;
           } catch (err) {
             pushToast(err instanceof Error ? err.message : 'Failed to update expense', 'error');
+            if (state.currentUser.id) void syncFromCloud(state.currentUser.id);
           }
         })();
       }
       pushToast('Expense updated');
       return { ok: true };
     },
-    [pushToast, state.expenses, state.trips]
+    [pushToast, state.currentUser.id, state.expenses, state.trips, syncFromCloud]
   );
 
   const deleteExpense = useCallback(
@@ -1220,12 +1381,38 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
           ...prev.activities,
         ],
       }));
-      if (supabase) {
-        void supabase.from('expenses').delete().eq('id', expenseId);
+      const sb = supabase;
+      if (sb) {
+        void sb
+          .from('expenses')
+          .delete()
+          .eq('id', expenseId)
+          .select('id')
+          .then(({ data, error }) => {
+            if (error || !data || data.length === 0) {
+              setState((prev) => ({ ...prev, expenses: [existing, ...prev.expenses] }));
+              pushToast(
+                error?.message || 'Only the expense creator or a trip admin can delete this expense.',
+                'error'
+              );
+              return;
+            }
+            if (state.currentUser.id) {
+              void sb.from('activity_logs').insert({
+                trip_id: existing.tripId,
+                actor_name: state.currentUser.name,
+                actor_id: state.currentUser.id,
+                action_type: 'expense_deleted',
+                summary: `Deleted expense "${existing.title}"`,
+              });
+            }
+            pushToast(`Deleted "${existing.title}"`, 'info');
+          });
+        return;
       }
       pushToast(`Deleted "${existing.title}"`, 'info');
     },
-    [pushToast, state.expenses]
+    [pushToast, state.currentUser.id, state.currentUser.name, state.expenses]
   );
 
   const recordSettlement = useCallback(
@@ -1286,8 +1473,9 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         ],
       }));
 
-      if (supabase && state.currentUser.id) {
-        void supabase
+      const sb = supabase;
+      if (sb && state.currentUser.id) {
+        void sb
           .from('settlements')
           .insert({
             id: settlementId,
@@ -1302,7 +1490,22 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
             created_by: state.currentUser.id,
           })
           .then(({ error }) => {
-            if (error) pushToast(error.message, 'error');
+            if (error) {
+              recentKeysRef.current.delete(key);
+              setState((prev) => ({
+                ...prev,
+                settlements: prev.settlements.filter((s) => s.id !== settlementId),
+              }));
+              pushToast(error.message, 'error');
+              return;
+            }
+            void sb.from('activity_logs').insert({
+              trip_id: activeTrip.id,
+              actor_name: fromName,
+              actor_id: state.currentUser.id,
+              action_type: 'settlement_recorded',
+              summary: `${fromName} settled ${amtLabel} with ${toName}`,
+            });
           });
       }
       pushToast(`Recorded payment: ${fromName} → ${toName} (${amtLabel})`);
@@ -1320,7 +1523,25 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       if (supabase) {
-        void supabase.from('settlements').update({ status: 'completed' }).eq('id', settlementId);
+        void supabase
+          .from('settlements')
+          .update({ status: 'completed' })
+          .eq('id', settlementId)
+          .select('id')
+          .then(({ data, error }) => {
+            if (error || !data || data.length === 0) {
+              setState((prev) => ({
+                ...prev,
+                settlements: prev.settlements.map((s) =>
+                  s.id === settlementId ? { ...s, status: 'pending' } : s
+                ),
+              }));
+              pushToast(error?.message || 'Permission denied updating settlement.', 'error');
+              return;
+            }
+            pushToast('Payment marked completed');
+          });
+        return;
       }
       pushToast('Payment marked completed');
     },
@@ -1329,16 +1550,36 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
 
   const deleteSettlement = useCallback(
     (settlementId: string) => {
+      const existing = state.settlements.find((s) => s.id === settlementId);
+      if (existing) {
+        recentKeysRef.current.delete(existing.idempotencyKey);
+      }
       setState((prev) => ({
         ...prev,
         settlements: prev.settlements.filter((s) => s.id !== settlementId),
       }));
       if (supabase) {
-        void supabase.from('settlements').delete().eq('id', settlementId);
+        void supabase
+          .from('settlements')
+          .delete()
+          .eq('id', settlementId)
+          .select('id')
+          .then(({ data, error }) => {
+            if (error || !data || data.length === 0) {
+              if (existing) {
+                recentKeysRef.current.add(existing.idempotencyKey);
+                setState((prev) => ({ ...prev, settlements: [existing, ...prev.settlements] }));
+              }
+              pushToast(error?.message || 'Only admins or creator can delete settlements.', 'error');
+              return;
+            }
+            pushToast('Settlement removed', 'info');
+          });
+        return;
       }
       pushToast('Settlement removed', 'info');
     },
-    [pushToast]
+    [pushToast, state.settlements]
   );
 
   const markNotificationRead = useCallback((id: string) => {

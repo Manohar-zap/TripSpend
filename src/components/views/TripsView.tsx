@@ -20,14 +20,14 @@ export function TripsView({ onCreateTrip, onEditTrip, onOpenTrip }: TripsViewPro
 
   const visibleTrips = state.trips.filter((t) => filter === 'all' || t.status === filter);
 
-  const handleJoin = (e: React.FormEvent) => {
+  const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!joinCode.trim()) return;
-    const res = joinTripByCode(joinCode);
+    const res = await joinTripByCode(joinCode);
     if (res.ok) {
-      pushToast(`Joined trip "${res.tripName}"!`);
+      pushToast(res.tripName ? `Joined trip "${res.tripName}"!` : 'Joined trip successfully!');
       setJoinCode('');
-      onOpenTrip(state.activeTripId);
+      if (res.tripId) onOpenTrip(res.tripId);
     } else {
       pushToast(res.error ?? 'Could not join trip', 'error');
     }

@@ -705,6 +705,7 @@ declare
   v_invite public.invitations%rowtype;
   v_profile public.profiles%rowtype;
   v_name text;
+  v_inserted_id uuid;
 begin
   if v_uid is null then
     raise exception 'Authentication required';
@@ -726,16 +727,19 @@ begin
 
   insert into public.trip_members (trip_id, user_id, display_name, email, avatar_url, role)
   values (v_invite.trip_id, v_uid, v_name, v_profile.email, v_profile.avatar_url, v_invite.role)
-  on conflict (trip_id, user_id) do nothing;
+  on conflict (trip_id, user_id) do nothing
+  returning id into v_inserted_id;
 
-  insert into public.activity_logs (trip_id, actor_name, actor_id, action_type, summary)
-  values (
-    v_invite.trip_id,
-    v_name,
-    v_uid,
-    'member_joined',
-    format('%s joined via invite code %s', v_name, v_invite.invite_code)
-  );
+  if v_inserted_id is not null then
+    insert into public.activity_logs (trip_id, actor_name, actor_id, action_type, summary)
+    values (
+      v_invite.trip_id,
+      v_name,
+      v_uid,
+      'member_joined',
+      format('%s joined via invite code %s', v_name, v_invite.invite_code)
+    );
+  end if;
 
   return v_invite.trip_id;
 end;
