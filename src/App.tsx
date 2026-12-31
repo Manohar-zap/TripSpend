@@ -25,6 +25,7 @@ import { Avatar, ToastContainer } from './components/ui/Primitives';
 import { TripSpendProvider, useTripSpend } from './context/TripSpendContext';
 import { CATEGORY_MAP } from './lib/categories';
 import { formatMoney } from './lib/currencies';
+import { getExpensePayers } from './lib/finance';
 import { cn, csvEscape, downloadTextFile, formatRelativeTime } from './lib/utils';
 import type { Expense, ExpenseCategory, NavTab, Trip } from './types';
 
@@ -155,7 +156,11 @@ function TripSpendShell() {
         csvEscape(e.category),
         csvEscape(e.amount.toFixed(2)),
         csvEscape(activeTrip.currency),
-        csvEscape(memberMap.get(e.paidByMemberId)?.name ?? ''),
+        csvEscape(
+          getExpensePayers(e)
+            .map((p) => `${memberMap.get(p.memberId)?.name ?? 'Unknown'}: ${p.amountPaid}`)
+            .join(' | ')
+        ),
         csvEscape(e.splitMethod),
       ].join(',')
     );

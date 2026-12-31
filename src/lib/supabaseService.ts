@@ -6,6 +6,7 @@ import type {
   CurrencyCode,
   Expense,
   ExpenseParticipant,
+  ExpensePayer,
   Invitation,
   MemberRole,
   NotificationItem,
@@ -58,6 +59,7 @@ export async function fetchCloudWorkspace(
     membersRes,
     expensesRes,
     participantsRes,
+    payersRes,
     settlementsRes,
     invitationsRes,
     notificationsRes,
@@ -72,6 +74,7 @@ export async function fetchCloudWorkspace(
     supabase.from('trip_members').select('*').order('joined_at', { ascending: true }),
     supabase.from('expenses').select('*').order('expense_date', { ascending: false }),
     supabase.from('expense_participants').select('*'),
+    supabase.from('expense_payers').select('*'),
     supabase.from('settlements').select('*').order('payment_date', { ascending: false }),
     supabase.from('invitations').select('*').order('created_at', { ascending: false }),
     supabase
@@ -88,6 +91,7 @@ export async function fetchCloudWorkspace(
   if (membersRes.error) throw membersRes.error;
   if (expensesRes.error) throw expensesRes.error;
   if (participantsRes.error) throw participantsRes.error;
+  if (payersRes.error) throw payersRes.error;
   if (settlementsRes.error) throw settlementsRes.error;
   if (invitationsRes.error) throw invitationsRes.error;
   if (notificationsRes.error) throw notificationsRes.error;
@@ -157,24 +161,41 @@ export async function fetchCloudWorkspace(
     participantsByExpense.set(p.expense_id, list);
   }
 
-  const expenses: Expense[] = (expensesRes.data ?? []).map((e) => ({
-    id: e.id,
-    tripId: e.trip_id,
-    title: e.title,
-    description: e.description ?? '',
-    amount: round2(Number(e.amount)),
-    category: e.category,
-    paidByMemberId: e.paid_by_member_id,
-    splitMethod: e.split_method,
-    participants: participantsByExpense.get(e.id) ?? [],
-    expenseDate: e.expense_date,
-    notes: e.notes ?? undefined,
-    receiptDataUrl: e.receipt_url ?? undefined,
-    createdBy: e.created_by,
-    idempotencyKey: e.idempotency_key ?? undefined,
-    createdAt: e.created_at,
-    updatedAt: e.updated_at,
-  }));
+  const payersByExpense = new Map<string, ExpensePayer[]>();
+  for (const p of payersRes.data ?? []) {
+    const list = payersByExpense.get(p.expense_id) ?? [];
+    list.push({
+      memberId: p.member_id,
+      amountPaid: round2(Number(p.amount_paid)),
+    });
+    payersByExpense.set(p.expense_id, list);
+  }
+
+  const expenses: Expense[] = (expensesRes.data ?? []).map((e) => {
+    const loadedPayers = payersByExpense.get(e.id);
+    return {
+      id: e.id,
+      tripId: e.trip_id,
+      title: e.title,
+      description: e.description ?? '',
+      amount: round2(Number(e.amount)),
+      category: e.category,
+      paidByMemberId: e.paid_by_member_id,
+      payers:
+        loadedPayers && loadedPayers.length > 0
+          ? loadedPayers
+          : [{ memberId: e.paid_by_member_id, amountPaid: round2(Number(e.amount)) }],
+      splitMethod: e.split_method,
+      participants: participantsByExpense.get(e.id) ?? [],
+      expenseDate: e.expense_date,
+      notes: e.notes ?? undefined,
+      receiptDataUrl: e.receipt_url ?? undefined,
+      createdBy: e.created_by,
+      idempotencyKey: e.idempotency_key ?? undefined,
+      createdAt: e.created_at,
+      updatedAt: e.updated_at,
+    };
+  });
 
   const settlements: Settlement[] = (settlementsRes.data ?? []).map((s) => ({
     id: s.id,

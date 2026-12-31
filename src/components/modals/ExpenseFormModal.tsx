@@ -3,9 +3,9 @@ import { Check, ImagePlus, Trash2 } from 'lucide-react';
 import { useTripSpend } from '../../context/TripSpendContext';
 import { CATEGORIES } from '../../lib/categories';
 import { CURRENCY_MAP, formatMoney } from '../../lib/currencies';
-import { calculateSplitParticipants } from '../../lib/finance';
+import { calculateSplitParticipants, getExpensePayers } from '../../lib/finance';
 import { cn, makeId, round2 } from '../../lib/utils';
-import type { Expense, ExpenseCategory, SplitMethod } from '../../types';
+import type { Expense, ExpenseCategory, ExpensePayer, SplitMethod } from '../../types';
 import { CategoryIcon } from '../CategoryIcons';
 import { Avatar, Modal } from '../ui/Primitives';
 
@@ -30,6 +30,8 @@ export function ExpenseFormModal({ open, onClose, editingExpense }: ExpenseFormM
   const [amountStr, setAmountStr] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('food');
   const [paidByMemberId, setPaidByMemberId] = useState('');
+  const [multiPayer, setMultiPayer] = useState(false);
+  const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>({});
   const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [splitMethod, setSplitMethod] = useState<SplitMethod>('equal');
@@ -50,7 +52,14 @@ export function ExpenseFormModal({ open, onClose, editingExpense }: ExpenseFormM
       setDescription(editingExpense.description);
       setAmountStr(String(editingExpense.amount));
       setCategory(editingExpense.category);
+      const existingPayers = getExpensePayers(editingExpense);
       setPaidByMemberId(editingExpense.paidByMemberId);
+      setMultiPayer(existingPayers.length > 1);
+      const pMap: Record<string, string> = {};
+      for (const p of existingPayers) {
+        pMap[p.memberId] = String(p.amountPaid);
+      }
+      setPayerAmounts(pMap);
       setExpenseDate(editingExpense.expenseDate);
       setNotes(editingExpense.notes ?? '');
       setSplitMethod(editingExpense.splitMethod);
@@ -70,6 +79,8 @@ export function ExpenseFormModal({ open, onClose, editingExpense }: ExpenseFormM
       setAmountStr('');
       setCategory('food');
       setPaidByMemberId(tripMembers[0]?.id ?? '');
+      setMultiPayer(false);
+      setPayerAmounts({});
       setExpenseDate(new Date().toISOString().slice(0, 10));
       setNotes('');
       setSplitMethod('equal');
@@ -130,6 +141,40 @@ export function ExpenseFormModal({ open, onClose, editingExpense }: ExpenseFormM
     [numericAmount, splitMethod, selectedIds, customValues]
   );
 
+  const payerSum = useMemo(
+    () =>
+      round2(
+        tripMembers.reduce((sum, m) => sum + Math.max(0, Number(payerAmounts[m.id]) || 0), 0)
+      ),
+    [tripMembers, payerAmounts]
+  );
+
+  const payerDiff = round2(numericAmount - payerSum);
+
+  const splitPayersEvenly = () => {
+    if (numericAmount <= 0 || tripMembers.length === 0) return;
+    const base = Math.floor((numericAmount * 100) / tripMembers.length) / 100;
+    const rem = round2(numericAmount - base * tripMembers.length);
+    const next: Record<string, string> = {};
+    tripMembers.forEach((m, i) => {
+      next[m.id] = String(i === 0 ? round2(base + rem) : base);
+    });
+    setPayerAmounts(next);
+  };
+
+  const handleToggleMultiPayer = (enable: boolean) => {
+    setMultiPayer(enable);
+    if (enable) {
+      const currentTotal = tripMembers.reduce(
+        (sum, m) => sum + (Number(payerAmounts[m.id]) || 0),
+        0
+      );
+      if (currentTotal <= 0 && numericAmount > 0 && paidByMemberId) {
+        setPayerAmounts({ [paidByMemberId]: String(numericAmount) });
+      }
+    }
+  };
+
   const handleReceiptUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -159,10 +204,40 @@ export function ExpenseFormModal({ open, onClose, editingExpense }: ExpenseFormM
       setFormError('Please enter a valid positive amount.');
       return;
     }
-    if (!paidByMemberId) {
-      setFormError('Please choose who paid this expense.');
-      return;
+
+    let resolvedPayers: ExpensePayer[] = [];
+    let primaryPayer = paidByMemberId;
+
+    if (multiPayer) {
+      resolvedPayers = tripMembers
+        .map((m) => ({
+          memberId: m.id,
+          amountPaid: round2(Number(payerAmounts[m.id]) || 0),
+        }))
+        .filter((p) => p.amountPaid > 0);
+      if (resolvedPayers.some((p) => p.amountPaid < 0)) {
+        setFormError('Paid amounts cannot be negative.');
+        return;
+      }
+      if (resolvedPayers.length === 0) {
+        setFormError('Enter who paid for this expense.');
+        return;
+      }
+      if (Math.abs(payerDiff) > 0.01) {
+        setFormError(
+          `Paid amounts sum to ${formatMoney(payerSum, currency)} instead of ${formatMoney(numericAmount, currency)}.`
+        );
+        return;
+      }
+      primaryPayer = [...resolvedPayers].sort((a, b) => b.amountPaid - a.amountPaid)[0].memberId;
+    } else {
+      if (!paidByMemberId) {
+        setFormError('Please choose who paid this expense.');
+        return;
+      }
+      resolvedPayers = [{ memberId: paidByMemberId, amountPaid: round2(numericAmount) }];
     }
+
     if (splitPreview.error) {
       setFormError(splitPreview.error);
       return;
@@ -174,7 +249,8 @@ export function ExpenseFormModal({ open, onClose, editingExpense }: ExpenseFormM
       description: description.trim(),
       amount: numericAmount,
       category,
-      paidByMemberId,
+      paidByMemberId: primaryPayer,
+      payers: resolvedPayers,
       splitMethod,
       participants: splitPreview.participants,
       expenseDate,
@@ -291,36 +367,135 @@ export function ExpenseFormModal({ open, onClose, editingExpense }: ExpenseFormM
           </div>
         </div>
 
-        {/* Paid by & Date */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
-              Paid By *
-            </label>
-            <select
-              value={paidByMemberId}
-              onChange={(e) => setPaidByMemberId(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
-            >
-              {tripMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+        {/* Paid by (Single or Multiple) & Date */}
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-[var(--ts-text-secondary)]">
+                  Paid By *
+                </label>
+                {tripMembers.length > 1 && (
+                  <div className="inline-flex rounded-lg bg-[var(--ts-surface-2)] border border-[var(--ts-border)] p-0.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleMultiPayer(false)}
+                      className={cn(
+                        'px-2 py-0.5 rounded-md transition cursor-pointer',
+                        !multiPayer ? 'bg-[#44C47D] text-white' : 'text-[var(--ts-text-muted)]'
+                      )}
+                    >
+                      Single
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleMultiPayer(true)}
+                      className={cn(
+                        'px-2 py-0.5 rounded-md transition cursor-pointer',
+                        multiPayer ? 'bg-[#44C47D] text-white' : 'text-[var(--ts-text-muted)]'
+                      )}
+                    >
+                      Multiple
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {!multiPayer ? (
+                <select
+                  value={paidByMemberId}
+                  onChange={(e) => setPaidByMemberId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
+                >
+                  {tripMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[#44C47D]/35 text-xs font-bold tabular-nums text-[var(--ts-text)]">
+                  Paid {formatMoney(payerSum, currency)} / {formatMoney(numericAmount, currency)}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
+                Expense Date *
+              </label>
+              <input
+                type="date"
+                value={expenseDate}
+                onChange={(e) => setExpenseDate(e.target.value)}
+                required
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
+              />
+            </div>
           </div>
-          <div>
-            <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
-              Expense Date *
-            </label>
-            <input
-              type="date"
-              value={expenseDate}
-              onChange={(e) => setExpenseDate(e.target.value)}
-              required
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
-            />
-          </div>
+
+          {multiPayer && (
+            <div className="rounded-2xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] p-3.5">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="text-xs font-bold uppercase tracking-wider text-[var(--ts-text-muted)]">
+                  Amount Paid by Each
+                </span>
+                <button
+                  type="button"
+                  onClick={splitPayersEvenly}
+                  className="text-[11px] font-bold text-[#44C47D] hover:underline cursor-pointer"
+                >
+                  Split evenly
+                </button>
+              </div>
+              <div className="flex flex-col gap-2">
+                {tripMembers.map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center gap-2.5 p-2 rounded-xl bg-[var(--ts-surface)] border border-[var(--ts-border)]"
+                  >
+                    <Avatar name={m.name} color={m.color} size="xs" />
+                    <span className="text-sm font-semibold flex-1 truncate">{m.name}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-xs font-bold text-[var(--ts-text-muted)]">
+                        {currencySymbol}
+                      </span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="0.01"
+                        min="0"
+                        placeholder="0"
+                        value={payerAmounts[m.id] ?? ''}
+                        onChange={(e) =>
+                          setPayerAmounts((prev) => ({
+                            ...prev,
+                            [m.id]: e.target.value,
+                          }))
+                        }
+                        aria-label={`Amount paid by ${m.name}`}
+                        className="w-24 px-2.5 py-1.5 rounded-lg bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-right text-xs font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {numericAmount > 0 && (
+                <p
+                  className={cn(
+                    'text-[11px] font-semibold mt-2 tabular-nums',
+                    Math.abs(payerDiff) <= 0.01 ? 'text-[#44C47D]' : 'text-amber-400'
+                  )}
+                >
+                  {Math.abs(payerDiff) <= 0.01
+                    ? `✓ Total paid matches ${formatMoney(numericAmount, currency)}`
+                    : payerDiff > 0
+                      ? `${formatMoney(payerDiff, currency)} remaining to assign`
+                      : `${formatMoney(Math.abs(payerDiff), currency)} over the expense total`}
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Split Method Tabs */}

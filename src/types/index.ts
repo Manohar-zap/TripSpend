@@ -75,6 +75,11 @@ export interface ExpenseParticipant {
   shares?: number;
 }
 
+export interface ExpensePayer {
+  memberId: string;
+  amountPaid: number;
+}
+
 export interface Expense {
   id: string;
   tripId: string;
@@ -83,6 +88,7 @@ export interface Expense {
   amount: number;
   category: ExpenseCategory;
   paidByMemberId: string;
+  payers?: ExpensePayer[];
   splitMethod: SplitMethod;
   participants: ExpenseParticipant[];
   expenseDate: string; // YYYY-MM-DD

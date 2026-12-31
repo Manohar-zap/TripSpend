@@ -1,6 +1,7 @@
 import { Calendar, Paperclip, ReceiptText } from 'lucide-react';
 import { CATEGORY_MAP } from '../../lib/categories';
 import { formatMoney } from '../../lib/currencies';
+import { getExpensePayers } from '../../lib/finance';
 import { formatExpenseDateHeader } from '../../lib/utils';
 import type { CurrencyCode, Expense, TripMember } from '../../types';
 import { CategoryIcon } from '../CategoryIcons';
@@ -89,7 +90,12 @@ export function ExpenseGroupList({
           <div className="flex flex-col gap-2.5">
             {group.items.map((exp) => {
               const cat = CATEGORY_MAP[exp.category];
-              const payer = memberMap.get(exp.paidByMemberId);
+              const payers = getExpensePayers(exp);
+              const primaryPayer = memberMap.get(payers[0]?.memberId ?? exp.paidByMemberId);
+              const payerLabel =
+                payers.length > 1
+                  ? `${primaryPayer?.name ?? 'Member'} +${payers.length - 1}`
+                  : primaryPayer?.name ?? 'Member';
               const splitCount = exp.participants.length;
 
               return (
@@ -124,10 +130,10 @@ export function ExpenseGroupList({
                     <div className="flex items-center gap-1.5 mt-1 text-[11px] text-[var(--ts-text-muted)]">
                       <span
                         className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: payer?.color ?? '#44C47D' }}
+                        style={{ backgroundColor: primaryPayer?.color ?? '#44C47D' }}
                       />
                       <span className="truncate">
-                        Paid by <strong className="text-[var(--ts-text-secondary)] font-semibold">{payer?.name ?? 'Member'}</strong>
+                        Paid by <strong className="text-[var(--ts-text-secondary)] font-semibold">{payerLabel}</strong>
                       </span>
                       <span>·</span>
                       <span className="shrink-0 capitalize">

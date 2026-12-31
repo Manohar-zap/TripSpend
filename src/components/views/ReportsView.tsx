@@ -2,6 +2,7 @@ import { Download, Printer } from 'lucide-react';
 import { useTripSpend } from '../../context/TripSpendContext';
 import { CATEGORIES } from '../../lib/categories';
 import { formatMoney } from '../../lib/currencies';
+import { getExpensePayers } from '../../lib/finance';
 import { csvEscape, downloadTextFile, formatShortDate } from '../../lib/utils';
 
 export function ReportsView() {
@@ -43,7 +44,11 @@ export function ReportsView() {
         csvEscape(e.category),
         csvEscape(e.amount.toFixed(2)),
         csvEscape(activeTrip.currency),
-        csvEscape(memberMap.get(e.paidByMemberId)?.name ?? 'Unknown'),
+        csvEscape(
+          getExpensePayers(e)
+            .map((p) => `${memberMap.get(p.memberId)?.name ?? 'Unknown'}: ${p.amountPaid}`)
+            .join(' | ')
+        ),
         csvEscape(e.splitMethod),
         csvEscape(
           e.participants

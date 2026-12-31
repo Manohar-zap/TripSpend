@@ -1,6 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney } from '../lib/currencies';
-import { calculateMemberBalances, calculateSimplifiedDebts } from '../lib/finance';
+import {
+  calculateMemberBalances,
+  calculateSimplifiedDebts,
+  getExpensePayers,
+} from '../lib/finance';
 import type { User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
@@ -53,6 +57,7 @@ interface ExpenseInput {
   amount: number;
   category: Expense['category'];
   paidByMemberId: string;
+  payers?: Expense['payers'];
   splitMethod: Expense['splitMethod'];
   participants: Expense['participants'];
   expenseDate: string;
@@ -325,6 +330,9 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         void syncFromCloud(uid);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, () => {
+        void syncFromCloud(uid);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'expense_payers' }, () => {
         void syncFromCloud(uid);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'settlements' }, () => {
@@ -916,11 +924,11 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      // Check linked expenses
+      // Check linked expenses (any co-payer OR participant)
       const linkedExpenses = state.expenses.filter(
         (e) =>
           e.tripId === member.tripId &&
-          (e.paidByMemberId === memberId ||
+          (getExpensePayers(e).some((p) => p.memberId === memberId) ||
             e.participants.some((p) => p.memberId === memberId))
       );
       // Check linked settlements
@@ -933,8 +941,9 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
       if (linkedExpenses.length > 0 || linkedSettlements.length > 0) {
         const blockers: string[] = [];
         for (const e of linkedExpenses.slice(0, 6)) {
+          const isPayer = getExpensePayers(e).some((p) => p.memberId === memberId);
           blockers.push(
-            `Expense: "${e.title}" (${e.paidByMemberId === memberId ? 'payer' : 'participant'})`
+            `Expense: "${e.title}" (${isPayer ? 'payer' : 'participant'})`
           );
         }
         if (linkedExpenses.length > 6) {
@@ -1153,6 +1162,17 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
 
       const now = new Date().toISOString();
       const expenseId = isSupabaseConfigured ? crypto.randomUUID() : makeId('exp');
+      const normalizedPayers =
+        input.payers && input.payers.length > 0
+          ? input.payers.filter((p) => p.amountPaid > 0).map((p) => ({
+              memberId: p.memberId,
+              amountPaid: round2(p.amountPaid),
+            }))
+          : [{ memberId: input.paidByMemberId, amountPaid: round2(input.amount) }];
+      const primaryPayerId =
+        [...normalizedPayers].sort((a, b) => b.amountPaid - a.amountPaid)[0]?.memberId ??
+        input.paidByMemberId;
+
       const expense: Expense = {
         id: expenseId,
         tripId: activeTrip.id,
@@ -1160,7 +1180,8 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         description: input.description.trim(),
         amount: round2(input.amount),
         category: input.category,
-        paidByMemberId: input.paidByMemberId,
+        paidByMemberId: primaryPayerId,
+        payers: normalizedPayers,
         splitMethod: input.splitMethod,
         participants: input.participants,
         expenseDate: input.expenseDate,
@@ -1173,7 +1194,9 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         updatedAt: now,
       };
       const payerName =
-        state.members.find((m) => m.id === input.paidByMemberId)?.name ?? state.currentUser.name;
+        normalizedPayers.length > 1
+          ? `${state.members.find((m) => m.id === primaryPayerId)?.name ?? 'Member'} +${normalizedPayers.length - 1}`
+          : state.members.find((m) => m.id === primaryPayerId)?.name ?? state.currentUser.name;
       const amtLabel = formatMoney(expense.amount, activeTrip.currency);
 
       setState((prev) => ({
@@ -1241,6 +1264,14 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
               }))
             );
             if (pErr) throw pErr;
+            const { error: payErr } = await supabase.from('expense_payers').insert(
+              normalizedPayers.map((p) => ({
+                expense_id: expenseId,
+                member_id: p.memberId,
+                amount_paid: p.amountPaid,
+              }))
+            );
+            if (payErr) throw payErr;
             await supabase.from('activity_logs').insert({
               trip_id: activeTrip.id,
               actor_name: payerName,
@@ -1272,6 +1303,16 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
       const now = new Date().toISOString();
       const trip = state.trips.find((t) => t.id === existing.tripId);
       const amtLabel = formatMoney(input.amount, trip?.currency ?? 'INR');
+      const normalizedPayers =
+        input.payers && input.payers.length > 0
+          ? input.payers.filter((p) => p.amountPaid > 0).map((p) => ({
+              memberId: p.memberId,
+              amountPaid: round2(p.amountPaid),
+            }))
+          : [{ memberId: input.paidByMemberId, amountPaid: round2(input.amount) }];
+      const primaryPayerId =
+        [...normalizedPayers].sort((a, b) => b.amountPaid - a.amountPaid)[0]?.memberId ??
+        input.paidByMemberId;
 
       setState((prev) => ({
         ...prev,
@@ -1283,7 +1324,8 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
                 description: input.description.trim(),
                 amount: round2(input.amount),
                 category: input.category,
-                paidByMemberId: input.paidByMemberId,
+                paidByMemberId: primaryPayerId,
+                payers: normalizedPayers,
                 splitMethod: input.splitMethod,
                 participants: input.participants,
                 expenseDate: input.expenseDate,
@@ -1326,7 +1368,7 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
                 description: input.description.trim(),
                 amount: round2(input.amount),
                 category: input.category,
-                paid_by_member_id: input.paidByMemberId,
+                paid_by_member_id: primaryPayerId,
                 split_method: input.splitMethod,
                 expense_date: input.expenseDate,
                 notes: input.notes?.trim() ?? '',
@@ -1349,6 +1391,19 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
               }))
             );
             if (insErr) throw insErr;
+            const { error: delPayErr } = await supabase
+              .from('expense_payers')
+              .delete()
+              .eq('expense_id', expenseId);
+            if (delPayErr) throw delPayErr;
+            const { error: insPayErr } = await supabase.from('expense_payers').insert(
+              normalizedPayers.map((p) => ({
+                expense_id: expenseId,
+                member_id: p.memberId,
+                amount_paid: p.amountPaid,
+              }))
+            );
+            if (insPayErr) throw insPayErr;
           } catch (err) {
             pushToast(err instanceof Error ? err.message : 'Failed to update expense', 'error');
             if (state.currentUser.id) void syncFromCloud(state.currentUser.id);

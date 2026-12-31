@@ -3,6 +3,7 @@ import { Calendar, Pencil, Trash2 } from 'lucide-react';
 import { useTripSpend } from '../../context/TripSpendContext';
 import { CATEGORY_MAP } from '../../lib/categories';
 import { formatMoney } from '../../lib/currencies';
+import { getExpensePayers } from '../../lib/finance';
 import { formatExpenseDateHeader } from '../../lib/utils';
 import type { Expense } from '../../types';
 import { CategoryIcon } from '../CategoryIcons';
@@ -22,7 +23,8 @@ export function ExpenseDetailModal({ expense, onClose, onEdit }: ExpenseDetailMo
 
   const cat = CATEGORY_MAP[expense.category];
   const memberMap = new Map(tripMembers.map((m) => [m.id, m]));
-  const payer = memberMap.get(expense.paidByMemberId);
+  const payers = getExpensePayers(expense);
+  const payer = memberMap.get(payers[0]?.memberId ?? expense.paidByMemberId);
 
   return (
     <>
@@ -59,13 +61,34 @@ export function ExpenseDetailModal({ expense, onClose, onEdit }: ExpenseDetailMo
             <p className="text-sm text-[var(--ts-text-secondary)]">{expense.description}</p>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
             <div className="rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] p-3">
-              <span className="text-[var(--ts-text-muted)] font-semibold block mb-1">Paid by</span>
-              <div className="flex items-center gap-2 font-bold text-[var(--ts-text)]">
-                <Avatar name={payer?.name ?? '?'} color={payer?.color} size="xs" />
-                <span className="truncate">{payer?.name ?? 'Unknown'}</span>
-              </div>
+              <span className="text-[var(--ts-text-muted)] font-semibold block mb-1">
+                Paid by{payers.length > 1 ? ` (${payers.length} people)` : ''}
+              </span>
+              {payers.length === 1 ? (
+                <div className="flex items-center gap-2 font-bold text-[var(--ts-text)]">
+                  <Avatar name={payer?.name ?? '?'} color={payer?.color} size="xs" />
+                  <span className="truncate">{payer?.name ?? 'Unknown'}</span>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5 mt-1">
+                  {payers.map((entry) => {
+                    const mem = memberMap.get(entry.memberId);
+                    return (
+                      <div key={entry.memberId} className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 font-bold text-[var(--ts-text)]">
+                          <Avatar name={mem?.name ?? '?'} color={mem?.color} size="xs" />
+                          <span className="truncate">{mem?.name ?? 'Member'}</span>
+                        </div>
+                        <span className="font-extrabold tabular-nums text-[#44C47D]">
+                          {formatMoney(entry.amountPaid, activeTrip.currency)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] p-3">
               <span className="text-[var(--ts-text-muted)] font-semibold block mb-1">Date</span>

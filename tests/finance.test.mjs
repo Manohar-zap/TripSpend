@@ -156,3 +156,46 @@ test('balances and simplified debts match TripSpend spec §7 exactly', () => {
   );
   assert.equal(calculateSimplifiedDebts(after).length, 0);
 });
+
+test('multi-payer expense credits each co-payer accurately', () => {
+  const members = [
+    makeMember('m', 'Manohar'),
+    makeMember('a', 'Friend A'),
+    makeMember('b', 'Friend B'),
+  ];
+  const expense = {
+    id: 'e_multi',
+    tripId: 't1',
+    title: 'Group Dinner',
+    description: '',
+    amount: 3000,
+    category: 'food',
+    paidByMemberId: 'm',
+    payers: [
+      { memberId: 'm', amountPaid: 2000 },
+      { memberId: 'a', amountPaid: 1000 },
+    ],
+    splitMethod: 'equal',
+    participants: calculateSplitParticipants(3000, 'equal', ['m', 'a', 'b'], {}).participants,
+    expenseDate: '2026-12-20',
+    createdBy: 'm',
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  const balances = calculateMemberBalances(members, [expense], []);
+  assert.deepEqual(
+    balances.map((b) => [b.member.name, b.paid, b.actualShare, b.netBalance]),
+    [
+      ['Manohar', 2000, 1000, 1000],
+      ['Friend A', 1000, 1000, 0],
+      ['Friend B', 0, 1000, -1000],
+    ]
+  );
+
+  const debts = calculateSimplifiedDebts(balances);
+  assert.deepEqual(
+    debts.map((d) => [d.fromMember.name, d.toMember.name, d.amount]),
+    [['Friend B', 'Manohar', 1000]]
+  );
+});

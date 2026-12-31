@@ -3,6 +3,7 @@ import { Filter, Plus, RotateCcw, Search } from 'lucide-react';
 import { useTripSpend } from '../../context/TripSpendContext';
 import { CATEGORIES } from '../../lib/categories';
 import { formatMoney } from '../../lib/currencies';
+import { getExpensePayers } from '../../lib/finance';
 import type { Expense, ExpenseCategory } from '../../types';
 import { ExpenseGroupList } from '../expenses/ExpenseGroupList';
 
@@ -38,7 +39,7 @@ export function ExpensesView({ onSelectExpense, onAddExpense }: ExpensesViewProp
       if (category !== 'all' && exp.category !== category) return false;
       if (
         memberId !== 'all' &&
-        exp.paidByMemberId !== memberId &&
+        !getExpensePayers(exp).some((p) => p.memberId === memberId) &&
         !exp.participants.some((p) => p.memberId === memberId)
       ) {
         return false;

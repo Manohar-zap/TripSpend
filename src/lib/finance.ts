@@ -2,12 +2,23 @@ import type {
   DebtSuggestion,
   Expense,
   ExpenseParticipant,
+  ExpensePayer,
   MemberBalance,
   Settlement,
   SplitMethod,
   TripMember,
 } from '../types';
 import { round2 } from './utils';
+
+/**
+ * Returns normalized list of payers for an expense (supports multi-payer & legacy single-payer).
+ */
+export function getExpensePayers(expense: Expense): ExpensePayer[] {
+  if (expense.payers && expense.payers.length > 0) {
+    return expense.payers.filter((p) => p.amountPaid > 0);
+  }
+  return [{ memberId: expense.paidByMemberId, amountPaid: round2(expense.amount) }];
+}
 
 /**
  * Calculates per-member share amounts for an expense using the selected split method.
@@ -133,9 +144,11 @@ export function calculateMemberBalances(
   }
 
   for (const expense of expenses) {
-    const payer = map.get(expense.paidByMemberId);
-    if (payer) {
-      payer.paid = round2(payer.paid + expense.amount);
+    for (const entry of getExpensePayers(expense)) {
+      const payer = map.get(entry.memberId);
+      if (payer) {
+        payer.paid = round2(payer.paid + entry.amountPaid);
+      }
     }
     for (const part of expense.participants) {
       const target = map.get(part.memberId);
