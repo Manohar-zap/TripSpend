@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bell,
@@ -11,8 +11,8 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { CategoryRail } from './components/dashboard/CategoryRail';
 import { AuthScreen } from './components/auth/AuthScreen';
+import { CategoryRail } from './components/dashboard/CategoryRail';
 import { HeroSpendCard } from './components/dashboard/HeroSpendCard';
 import { ExpenseGroupList } from './components/expenses/ExpenseGroupList';
 import { BottomDock } from './components/layout/BottomDock';
@@ -22,18 +22,42 @@ import { ExpenseDetailModal } from './components/modals/ExpenseDetailModal';
 import { ExpenseFormModal } from './components/modals/ExpenseFormModal';
 import { TripFormModal } from './components/modals/TripFormModal';
 import { Avatar, ToastContainer } from './components/ui/Primitives';
-import { AnalyticsView } from './components/views/AnalyticsView';
-import { ExpensesView } from './components/views/ExpensesView';
-import { GroupsView } from './components/views/GroupsView';
-import { ProfileView } from './components/views/ProfileView';
-import { ReportsView } from './components/views/ReportsView';
-import { SettlementsView } from './components/views/SettlementsView';
-import { TripsView } from './components/views/TripsView';
 import { TripSpendProvider, useTripSpend } from './context/TripSpendContext';
 import { CATEGORY_MAP } from './lib/categories';
 import { formatMoney } from './lib/currencies';
 import { cn, csvEscape, downloadTextFile, formatRelativeTime } from './lib/utils';
 import type { Expense, ExpenseCategory, NavTab, Trip } from './types';
+
+const AnalyticsView = lazy(() =>
+  import('./components/views/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
+);
+const ExpensesView = lazy(() =>
+  import('./components/views/ExpensesView').then((m) => ({ default: m.ExpensesView }))
+);
+const GroupsView = lazy(() =>
+  import('./components/views/GroupsView').then((m) => ({ default: m.GroupsView }))
+);
+const ProfileView = lazy(() =>
+  import('./components/views/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const ReportsView = lazy(() =>
+  import('./components/views/ReportsView').then((m) => ({ default: m.ReportsView }))
+);
+const SettlementsView = lazy(() =>
+  import('./components/views/SettlementsView').then((m) => ({ default: m.SettlementsView }))
+);
+const TripsView = lazy(() =>
+  import('./components/views/TripsView').then((m) => ({ default: m.TripsView }))
+);
+
+function ViewFallback() {
+  return (
+    <div className="rounded-[24px] bg-[var(--ts-surface)] border border-[var(--ts-border)] p-10 flex flex-col items-center justify-center gap-3">
+      <div className="w-7 h-7 rounded-full border-2 border-[#44C47D]/30 border-t-[#44C47D] animate-spin" />
+      <p className="text-xs font-semibold text-[var(--ts-text-muted)]">Loading view…</p>
+    </div>
+  );
+}
 
 function TripSpendShell() {
   const {
@@ -68,20 +92,28 @@ function TripSpendShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
-  // Support shareable ?join=CODE links on load
+  // Capture shareable ?join=CODE links on load, and redeem once authenticated
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('join');
     if (code) {
-      const res = joinTripByCode(code);
-      if (res.ok) {
-        pushToast(`Joined trip "${res.tripName}" via invite link!`);
-      } else {
-        pushToast(res.error ?? 'Invalid invite link', 'error');
-      }
+      sessionStorage.setItem('tripspend_pending_invite', code.trim().toUpperCase());
       window.history.replaceState({}, '', window.location.pathname);
     }
-  }, [joinTripByCode, pushToast]);
+  }, []);
+
+  useEffect(() => {
+    if (!state.isAuthenticated || isCloudLoading) return;
+    const pendingCode = sessionStorage.getItem('tripspend_pending_invite');
+    if (!pendingCode) return;
+    sessionStorage.removeItem('tripspend_pending_invite');
+    const res = joinTripByCode(pendingCode);
+    if (!res.ok) {
+      pushToast(res.error ?? 'Invalid invite link', 'error');
+    } else if (res.tripName && res.tripName !== 'Invited Trip') {
+      pushToast(`Joined trip "${res.tripName}" via invite link!`);
+    }
+  }, [state.isAuthenticated, isCloudLoading, joinTripByCode, pushToast]);
 
   // Reset category filter when switching trips
   useEffect(() => {
@@ -345,38 +377,62 @@ function TripSpendShell() {
             )}
 
             {activeTab === 'trips' && (
-              <TripsView
-                onCreateTrip={() => {
-                  setEditingTrip(null);
-                  setTripModalOpen(true);
-                }}
-                onEditTrip={(trip) => {
-                  setEditingTrip(trip);
-                  setTripModalOpen(true);
-                }}
-                onOpenTrip={(tripId) => {
-                  selectTrip(tripId);
-                  setActiveTab('home');
-                }}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <TripsView
+                  onCreateTrip={() => {
+                    setEditingTrip(null);
+                    setTripModalOpen(true);
+                  }}
+                  onEditTrip={(trip) => {
+                    setEditingTrip(trip);
+                    setTripModalOpen(true);
+                  }}
+                  onOpenTrip={(tripId) => {
+                    selectTrip(tripId);
+                    setActiveTab('home');
+                  }}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'expenses' && (
-              <ExpensesView
-                onSelectExpense={(exp) => setDetailExpense(exp)}
-                onAddExpense={handleOpenAddExpense}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <ExpensesView
+                  onSelectExpense={(exp) => setDetailExpense(exp)}
+                  onAddExpense={handleOpenAddExpense}
+                />
+              </Suspense>
             )}
 
-            {activeTab === 'analytics' && <AnalyticsView />}
+            {activeTab === 'analytics' && (
+              <Suspense fallback={<ViewFallback />}>
+                <AnalyticsView />
+              </Suspense>
+            )}
 
-            {activeTab === 'groups' && <GroupsView />}
+            {activeTab === 'groups' && (
+              <Suspense fallback={<ViewFallback />}>
+                <GroupsView />
+              </Suspense>
+            )}
 
-            {activeTab === 'settlements' && <SettlementsView />}
+            {activeTab === 'settlements' && (
+              <Suspense fallback={<ViewFallback />}>
+                <SettlementsView />
+              </Suspense>
+            )}
 
-            {activeTab === 'reports' && <ReportsView />}
+            {activeTab === 'reports' && (
+              <Suspense fallback={<ViewFallback />}>
+                <ReportsView />
+              </Suspense>
+            )}
 
-            {activeTab === 'profile' && <ProfileView />}
+            {activeTab === 'profile' && (
+              <Suspense fallback={<ViewFallback />}>
+                <ProfileView />
+              </Suspense>
+            )}
           </div>
 
           {/* Desktop Right Rail: Live Balances, Quick Settlements & Recent Activity */}

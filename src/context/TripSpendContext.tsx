@@ -480,13 +480,15 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
         options: { data: { full_name: name, default_currency: defaultCurrency } },
       });
       if (error) throw error;
-      if (data.user) {
-        await supabase.from('profiles').upsert({
+      // Only upsert directly when a session exists; otherwise the handle_new_user DB trigger creates the profile.
+      if (data.user && data.session) {
+        const { error: pErr } = await supabase.from('profiles').upsert({
           id: data.user.id,
           email,
           full_name: name,
           default_currency: defaultCurrency,
         });
+        if (pErr) throw pErr;
       }
     },
     []
@@ -627,7 +629,7 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
               created_by: state.currentUser.id,
             });
             if (tErr) throw tErr;
-            await supabase.from('trip_members').insert({
+            const { error: mErr } = await supabase.from('trip_members').insert({
               id: creatorMemberId,
               trip_id: tripId,
               user_id: state.currentUser.id,
@@ -636,7 +638,8 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
               avatar_color: creatorMember.color,
               role: 'admin',
             });
-            await supabase.from('invitations').insert({
+            if (mErr) throw mErr;
+            const { error: iErr } = await supabase.from('invitations').insert({
               id: inviteId,
               trip_id: tripId,
               invite_code: inviteCode,
@@ -644,13 +647,15 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
               status: 'pending',
               created_by: state.currentUser.id,
             });
-            await supabase.from('activity_logs').insert({
+            if (iErr) throw iErr;
+            const { error: aErr } = await supabase.from('activity_logs').insert({
               trip_id: tripId,
               actor_name: state.currentUser.name,
               actor_id: state.currentUser.id,
               action_type: 'trip_created',
               summary: log.summary,
             });
+            if (aErr) throw aErr;
           } catch (err) {
             pushToast(err instanceof Error ? err.message : 'Failed to save trip to cloud', 'error');
           }
