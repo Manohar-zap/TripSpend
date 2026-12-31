@@ -505,6 +505,27 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
       pushToast('Connect Supabase env vars to enable Google OAuth.', 'info');
       return;
     }
+    const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+    const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+    if (url && key) {
+      try {
+        const res = await fetch(`${url}/auth/v1/settings`, {
+          headers: { apikey: key },
+        });
+        if (res.ok) {
+          const settings = (await res.json()) as { external?: { google?: boolean } };
+          if (settings.external?.google === false) {
+            pushToast(
+              'Google Sign-In is not enabled in Supabase yet. Enable it under Authentication → Providers → Google, or use Email Sign Up for now.',
+              'error'
+            );
+            return;
+          }
+        }
+      } catch {
+        // Proceed to OAuth attempt if pre-check network call fails
+      }
+    }
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: window.location.origin },
