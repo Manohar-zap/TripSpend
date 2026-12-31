@@ -197,7 +197,10 @@ function TripSpendShell() {
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top App Bar (mirrors reference screenshot on mobile, stays sleek on desktop) */}
-        <header className="sticky top-0 z-30 min-h-16 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[var(--ts-bg)]/90 backdrop-blur-lg border-b border-[var(--ts-border)]/70 safe-top no-print">
+        <header
+          className="sticky top-0 z-30 min-h-16 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[var(--ts-bg)]/90 backdrop-blur-lg border-b border-[var(--ts-border)]/70 no-print"
+          style={{ paddingTop: 'env(safe-area-inset-top)' }}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -569,7 +572,11 @@ function TripSpendShell() {
           onClick={() => setDrawerOpen(false)}
         >
           <aside
-            className="w-[290px] max-w-[85vw] h-[100dvh] bg-[var(--ts-dock)] border-r border-[var(--ts-border-strong)] p-5 flex flex-col gap-5 overflow-y-auto safe-top safe-bottom"
+            className="w-[290px] max-w-[85vw] h-[100dvh] bg-[var(--ts-dock)] border-r border-[var(--ts-border-strong)] px-5 flex flex-col gap-5 overflow-y-auto"
+            style={{
+              paddingTop: 'calc(1.25rem + env(safe-area-inset-top))',
+              paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom))',
+            }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">

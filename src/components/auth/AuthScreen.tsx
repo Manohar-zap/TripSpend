@@ -97,7 +97,10 @@ export function AuthScreen() {
   return (
     <div className="min-h-[100dvh] bg-[var(--ts-bg)] text-[var(--ts-text)] flex flex-col lg:flex-row">
       {/* Left Brand Panel (compact on mobile so the Sign-In card sits right above the fold!) */}
-      <div className="hero-emerald-card lg:w-[46%] px-6 py-7 sm:p-10 lg:p-12 flex flex-col justify-between text-white lg:min-h-[100dvh] safe-top">
+      <div
+        className="hero-emerald-card lg:w-[46%] px-6 pb-8 sm:px-10 sm:pb-10 lg:p-12 flex flex-col justify-between text-white lg:min-h-[100dvh]"
+        style={{ paddingTop: 'calc(1.75rem + env(safe-area-inset-top))' }}
+      >
         <div className="hero-bokeh w-24 h-24 right-[10%] top-[14%]" />
         <div className="hero-bokeh-soft w-44 h-44 -right-12 -bottom-12" />
         <div className="hero-bokeh w-12 h-12 left-[18%] bottom-[26%] hidden sm:block" />
@@ -138,7 +141,10 @@ export function AuthScreen() {
       </div>
 
       {/* Right Auth Form Panel */}
-      <div className="flex-1 flex items-start lg:items-center justify-center p-4 sm:p-8 lg:p-10 -mt-4 lg:mt-0 relative z-20 safe-bottom">
+      <div
+        className="flex-1 flex items-start lg:items-center justify-center p-4 sm:p-8 lg:p-10 -mt-4 lg:mt-0 relative z-20"
+        style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom))' }}
+      >
         <div className="w-full max-w-md bg-[var(--ts-surface)] border border-[var(--ts-border)] rounded-[28px] p-5 sm:p-8 shadow-[var(--ts-shadow-card)]">
           <div className="flex items-center justify-between gap-2 mb-5">
             <div>
