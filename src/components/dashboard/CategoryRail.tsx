@@ -32,7 +32,7 @@ export function CategoryRail({
   // Order the 4 signature tiles first (Flights/Stays, Food, Transport, Tickets), matching the screenshot rhythm
   return (
     <div className="relative">
-      <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 pt-0.5 -mx-1 px-1 snap-x">
+      <div className="flex gap-2.5 sm:gap-3 overflow-x-auto no-scrollbar touch-pan-x pb-1 pt-0.5 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory">
         {CATEGORIES.map((cat) => {
           const spent = totalsByCategory[cat.id] ?? 0;
           const isSelected = selectedCategory === cat.id;
@@ -44,7 +44,7 @@ export function CategoryRail({
               onClick={() => onSelectCategory(isSelected ? 'all' : cat.id)}
               style={{ background: cat.cardGradient }}
               className={cn(
-                'relative snap-start shrink-0 w-[114px] sm:w-[126px] h-[132px] sm:h-[138px] rounded-[20px] p-3 text-left overflow-hidden flex flex-col justify-between transition-all duration-200 cursor-pointer group shadow-lg',
+                'relative snap-start shrink-0 w-[108px] sm:w-[126px] h-[126px] sm:h-[138px] rounded-[20px] p-3 text-left overflow-hidden flex flex-col justify-between transition-all duration-200 cursor-pointer group shadow-lg active:scale-95',
                 isSelected
                   ? 'ring-3 ring-white shadow-xl -translate-y-0.5'
                   : 'hover:-translate-y-0.5 hover:brightness-105 opacity-95 hover:opacity-100'

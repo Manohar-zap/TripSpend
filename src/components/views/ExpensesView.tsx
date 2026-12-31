@@ -22,7 +22,9 @@ export function ExpensesView({ onSelectExpense, onAddExpense }: ExpensesViewProp
   const [minAmount, setMinAmount] = useState('');
   const [maxAmount, setMaxAmount] = useState('');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'highest' | 'lowest'>('newest');
-  const [showFilters, setShowFilters] = useState(true);
+  const [showFilters, setShowFilters] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth >= 640
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

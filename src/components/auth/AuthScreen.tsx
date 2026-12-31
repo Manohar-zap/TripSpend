@@ -95,35 +95,39 @@ export function AuthScreen() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--ts-bg)] text-[var(--ts-text)] flex flex-col lg:flex-row">
-      {/* Left Brand Panel */}
-      <div className="hero-emerald-card lg:w-[46%] p-8 sm:p-12 flex flex-col justify-between text-white min-h-[260px] lg:min-h-screen">
-        <div className="hero-bokeh w-28 h-28 right-[12%] top-[18%]" />
-        <div className="hero-bokeh-soft w-48 h-48 -right-12 -bottom-12" />
-        <div className="hero-bokeh w-14 h-14 left-[18%] bottom-[26%]" />
-        <div className="hero-bokeh-soft w-24 h-24 left-[55%] bottom-[12%]" />
+    <div className="min-h-[100dvh] bg-[var(--ts-bg)] text-[var(--ts-text)] flex flex-col lg:flex-row">
+      {/* Left Brand Panel (compact on mobile so the Sign-In card sits right above the fold!) */}
+      <div className="hero-emerald-card lg:w-[46%] px-6 py-7 sm:p-10 lg:p-12 flex flex-col justify-between text-white lg:min-h-[100dvh] safe-top">
+        <div className="hero-bokeh w-24 h-24 right-[10%] top-[14%]" />
+        <div className="hero-bokeh-soft w-44 h-44 -right-12 -bottom-12" />
+        <div className="hero-bokeh w-12 h-12 left-[18%] bottom-[26%] hidden sm:block" />
+        <div className="hero-bokeh-soft w-24 h-24 left-[55%] bottom-[12%] hidden sm:block" />
 
         <div className="relative z-10 flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shadow-lg">
-            <Luggage className="w-6 h-6 text-white" strokeWidth={2.3} />
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shadow-lg">
+            <Luggage className="w-5 h-5 sm:w-6 sm:h-6 text-white" strokeWidth={2.3} />
           </div>
           <div>
-            <p className="text-2xl font-extrabold tracking-tight leading-none">TripSpend</p>
-            <p className="text-xs text-white/85 font-semibold mt-0.5">Group Travel Expense Tracker</p>
+            <p className="text-xl sm:text-2xl font-extrabold tracking-tight leading-none">
+              TripSpend
+            </p>
+            <p className="text-[11px] sm:text-xs text-white/85 font-semibold mt-0.5">
+              Group Travel Expense Tracker
+            </p>
           </div>
         </div>
 
-        <div className="relative z-10 my-8 lg:my-0 max-w-md">
-          <h1 className="text-3xl sm:text-4xl font-extrabold leading-tight tracking-tight">
+        <div className="relative z-10 mt-4 lg:my-0 max-w-md">
+          <h1 className="text-2xl sm:text-4xl font-extrabold leading-tight tracking-tight">
             Split every trip cleanly. Settle with zero confusion.
           </h1>
-          <p className="text-sm sm:text-base text-white/90 mt-3 leading-relaxed">
+          <p className="hidden sm:block text-sm sm:text-base text-white/90 mt-3 leading-relaxed">
             Create trips, invite friends via link, split bills equally or by custom shares, attach
             receipts, and calculate the fewest possible repayments automatically.
           </p>
         </div>
 
-        <div className="relative z-10 flex flex-wrap items-center gap-4 text-xs font-semibold text-white/90">
+        <div className="relative z-10 hidden sm:flex flex-wrap items-center gap-3 text-xs font-semibold text-white/90 mt-6 lg:mt-0">
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/15 backdrop-blur-sm">
             <ShieldCheck className="w-4 h-4" /> Row Level Security
           </span>
@@ -134,8 +138,8 @@ export function AuthScreen() {
       </div>
 
       {/* Right Auth Form Panel */}
-      <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
-        <div className="w-full max-w-md bg-[var(--ts-surface)] border border-[var(--ts-border)] rounded-[28px] p-6 sm:p-8 shadow-[var(--ts-shadow-card)]">
+      <div className="flex-1 flex items-start lg:items-center justify-center p-4 sm:p-8 lg:p-10 -mt-4 lg:mt-0 relative z-20 safe-bottom">
+        <div className="w-full max-w-md bg-[var(--ts-surface)] border border-[var(--ts-border)] rounded-[28px] p-5 sm:p-8 shadow-[var(--ts-shadow-card)]">
           <div className="flex items-center justify-between gap-2 mb-5">
             <div>
               <h2 className="text-2xl font-extrabold tracking-tight">

@@ -42,9 +42,17 @@ export function BottomDock({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-40 pointer-events-none no-print"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-40 pointer-events-none no-print bg-[var(--ts-dock)]/0"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       <div className="relative max-w-[560px] mx-auto h-[78px] pointer-events-auto">
+        {/* Safe-area backing bar for notched iPhones / gesture bars */}
+        <div
+          className="fixed bottom-0 inset-x-0 bg-[var(--ts-dock)] lg:hidden -z-10"
+          style={{ height: 'env(safe-area-inset-bottom)' }}
+          aria-hidden="true"
+        />
+
         {/* Notched dock SVG background */}
         <svg
           viewBox="0 0 400 78"
@@ -75,7 +83,7 @@ export function BottomDock({
         </button>
 
         {/* Left & Right nav icon slots */}
-        <div className="relative z-10 h-full pt-3 pb-1 px-2 grid grid-cols-[1fr_76px_1fr] items-center">
+        <div className="relative z-10 h-full pt-3 pb-1 px-1.5 grid grid-cols-[1fr_72px_1fr] items-center">
           <div className="flex items-center justify-around">
             {LEFT_ITEMS.map(({ id, label, icon: Icon }) => {
               const isActive = activeTab === id;
@@ -85,7 +93,7 @@ export function BottomDock({
                   type="button"
                   onClick={() => onSelect(id)}
                   className={cn(
-                    'flex flex-col items-center justify-center gap-0.5 px-2.5 py-1.5 rounded-xl transition cursor-pointer',
+                    'flex flex-col items-center justify-center gap-0.5 min-w-[48px] min-h-[48px] px-2 py-1 rounded-xl active:scale-95 transition cursor-pointer',
                     isActive
                       ? 'text-[#44C47D]'
                       : 'text-[var(--ts-text-muted)] hover:text-[var(--ts-text)]'
@@ -111,7 +119,7 @@ export function BottomDock({
                   type="button"
                   onClick={() => onSelect(id)}
                   className={cn(
-                    'relative flex flex-col items-center justify-center gap-0.5 px-2.5 py-1.5 rounded-xl transition cursor-pointer',
+                    'relative flex flex-col items-center justify-center gap-0.5 min-w-[48px] min-h-[48px] px-2 py-1 rounded-xl active:scale-95 transition cursor-pointer',
                     isActive
                       ? 'text-[#44C47D]'
                       : 'text-[var(--ts-text-muted)] hover:text-[var(--ts-text)]'
@@ -122,7 +130,7 @@ export function BottomDock({
                   <Icon className="w-[22px] h-[22px]" strokeWidth={isActive ? 2.4 : 1.9} />
                   <span className="text-[10px] font-semibold tracking-tight">{label}</span>
                   {id === 'settlements' && pendingDebtsCount > 0 && (
-                    <span className="absolute top-1 right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[var(--ts-dock)]" />
+                    <span className="absolute top-1.5 right-2 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[var(--ts-dock)]" />
                   )}
                 </button>
               );

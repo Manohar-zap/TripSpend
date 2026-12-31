@@ -90,12 +90,16 @@ export function Modal({
     >
       <div
         className={cn(
-          'w-full bg-[var(--ts-surface)] text-[var(--ts-text)] border border-[var(--ts-border-strong)] rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col overflow-hidden',
+          'w-full bg-[var(--ts-surface)] text-[var(--ts-text)] border border-[var(--ts-border-strong)] rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden',
           maxWidth
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-[var(--ts-border)] shrink-0">
+        {/* Mobile sheet drag handle indicator */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0" aria-hidden="true">
+          <span className="w-10 h-1 rounded-full bg-[var(--ts-border-strong)]" />
+        </div>
+        <div className="flex items-center justify-between gap-4 px-5 py-3.5 sm:py-4 border-b border-[var(--ts-border)] shrink-0">
           <div>
             <h2 className="text-lg font-bold tracking-tight">{title}</h2>
             {subtitle && (
@@ -105,13 +109,18 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[var(--ts-surface-2)] hover:bg-[var(--ts-surface-hover)] flex items-center justify-center text-[var(--ts-text-secondary)] transition cursor-pointer"
+            className="w-9 h-9 rounded-full bg-[var(--ts-surface-2)] hover:bg-[var(--ts-surface-hover)] flex items-center justify-center text-[var(--ts-text-secondary)] transition cursor-pointer shrink-0"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="overflow-y-auto thin-scroll px-5 py-4">{children}</div>
+        <div
+          className="overflow-y-auto thin-scroll px-5 py-4"
+          style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );

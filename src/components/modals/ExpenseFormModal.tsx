@@ -481,17 +481,20 @@ export function ExpenseFormModal({ open, onClose, editingExpense }: ExpenseFormM
         </div>
 
         {/* Actions (sticky at bottom of scroll body so Save is always reachable) */}
-        <div className="sticky bottom-0 -mx-5 -mb-4 px-5 py-3 bg-[var(--ts-surface)]/95 backdrop-blur-sm flex items-center justify-end gap-2.5 border-t border-[var(--ts-border)]">
+        <div
+          className="sticky bottom-0 -mx-5 -mb-4 px-5 pt-3 bg-[var(--ts-surface)]/95 backdrop-blur-sm flex items-center justify-end gap-2.5 border-t border-[var(--ts-border)]"
+          style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+        >
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-[var(--ts-surface-2)] hover:bg-[var(--ts-surface-hover)] text-sm font-bold transition cursor-pointer"
+            className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[var(--ts-surface-2)] hover:bg-[var(--ts-surface-hover)] text-sm font-bold transition cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#2DB668] to-[#4BD387] hover:brightness-105 text-white text-sm font-bold shadow-lg shadow-emerald-500/20 transition cursor-pointer"
+            className="px-5 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-[#2DB668] to-[#4BD387] hover:brightness-105 text-white text-sm font-bold shadow-lg shadow-emerald-500/20 transition cursor-pointer"
           >
             {editingExpense ? 'Save Changes' : 'Add Expense'}
           </button>

@@ -208,17 +208,20 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
           />
         </div>
 
-        <div className="flex justify-end gap-2.5 pt-2 border-t border-[var(--ts-border)]">
+        <div
+          className="flex justify-end gap-2.5 pt-3 border-t border-[var(--ts-border)]"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        >
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl bg-[var(--ts-surface-2)] hover:bg-[var(--ts-surface-hover)] text-sm font-bold cursor-pointer"
+            className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[var(--ts-surface-2)] hover:bg-[var(--ts-surface-hover)] text-sm font-bold cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2DB668] to-[#4BD387] text-white text-sm font-bold shadow-lg shadow-emerald-500/20 cursor-pointer"
+            className="px-5 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-[#2DB668] to-[#4BD387] text-white text-sm font-bold shadow-lg shadow-emerald-500/20 cursor-pointer"
           >
             {editingTrip ? 'Save Trip' : 'Create Trip'}
           </button>

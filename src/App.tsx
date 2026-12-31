@@ -197,12 +197,12 @@ function TripSpendShell() {
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top App Bar (mirrors reference screenshot on mobile, stays sleek on desktop) */}
-        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[var(--ts-bg)]/88 backdrop-blur-lg border-b border-[var(--ts-border)]/70 no-print">
+        <header className="sticky top-0 z-30 min-h-16 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[var(--ts-bg)]/90 backdrop-blur-lg border-b border-[var(--ts-border)]/70 safe-top no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="lg:hidden w-9 h-9 rounded-xl hover:bg-[var(--ts-surface)] flex items-center justify-center text-[var(--ts-text)] cursor-pointer"
+              className="lg:hidden w-10 h-10 -ml-1 rounded-xl hover:bg-[var(--ts-surface)] active:scale-95 flex items-center justify-center text-[var(--ts-text)] cursor-pointer transition"
               aria-label="Open menu"
             >
               <Menu className="w-6 h-6" strokeWidth={2.2} />
@@ -236,7 +236,7 @@ function TripSpendShell() {
             <button
               type="button"
               onClick={toggleTheme}
-              className="lg:hidden w-9 h-9 rounded-xl bg-[var(--ts-surface)] border border-[var(--ts-border)] flex items-center justify-center text-[var(--ts-text-secondary)] cursor-pointer"
+              className="lg:hidden w-10 h-10 rounded-xl bg-[var(--ts-surface)] border border-[var(--ts-border)] flex items-center justify-center text-[var(--ts-text-secondary)] active:scale-95 transition cursor-pointer"
               aria-label="Toggle theme"
             >
               {state.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -244,7 +244,7 @@ function TripSpendShell() {
             <button
               type="button"
               onClick={() => setNotifOpen(true)}
-              className="relative w-9 h-9 rounded-xl bg-[var(--ts-surface)] hover:bg-[var(--ts-surface-2)] border border-[var(--ts-border)] flex items-center justify-center text-[var(--ts-text-secondary)] cursor-pointer transition"
+              className="relative w-10 h-10 rounded-xl bg-[var(--ts-surface)] hover:bg-[var(--ts-surface-2)] border border-[var(--ts-border)] flex items-center justify-center text-[var(--ts-text-secondary)] active:scale-95 cursor-pointer transition"
               aria-label="Notifications and activity"
             >
               <Bell className="w-4 h-4" />
@@ -266,7 +266,10 @@ function TripSpendShell() {
         </header>
 
         {/* Scrollable Content + Optional Desktop Right Rail */}
-        <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 pt-4 pb-28 lg:pb-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-6">
+        <main
+          className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 pt-4 lg:pb-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-5 sm:gap-6"
+          style={{ paddingBottom: 'calc(6.5rem + env(safe-area-inset-bottom))' }}
+        >
           <div className="min-w-0 flex flex-col gap-5">
             {activeTab === 'home' && activeTrip && (
               <>
@@ -566,7 +569,7 @@ function TripSpendShell() {
           onClick={() => setDrawerOpen(false)}
         >
           <aside
-            className="w-[290px] max-w-[85vw] h-full bg-[var(--ts-dock)] border-r border-[var(--ts-border-strong)] p-5 flex flex-col gap-5 overflow-y-auto"
+            className="w-[290px] max-w-[85vw] h-[100dvh] bg-[var(--ts-dock)] border-r border-[var(--ts-border-strong)] p-5 flex flex-col gap-5 overflow-y-auto safe-top safe-bottom"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -576,7 +579,7 @@ function TripSpendShell() {
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="w-8 h-8 rounded-full bg-[var(--ts-surface)] flex items-center justify-center cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[var(--ts-surface)] flex items-center justify-center cursor-pointer active:scale-95 transition"
                 aria-label="Close menu"
               >
                 <X className="w-4 h-4" />
@@ -595,43 +598,49 @@ function TripSpendShell() {
                     setEditingTrip(null);
                     setTripModalOpen(true);
                   }}
-                  className="text-xs font-bold text-[#44C47D] cursor-pointer"
+                  className="text-xs font-bold text-[#44C47D] px-2 py-1 rounded-lg hover:bg-[#44C47D]/10 cursor-pointer"
                 >
-                  + New
+                  + New Trip
                 </button>
               </div>
               <div className="flex flex-col gap-1.5">
-                {state.trips.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      selectTrip(t.id);
-                      setActiveTab('home');
-                      setDrawerOpen(false);
-                    }}
-                    className={cn(
-                      'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-sm font-bold cursor-pointer transition',
-                      t.id === activeTrip?.id
-                        ? 'bg-[#44C47D]/18 text-[#44C47D] border border-[#44C47D]/35'
-                        : 'bg-[var(--ts-surface)] text-[var(--ts-text)]'
-                    )}
-                  >
-                    <span className="truncate">{t.name}</span>
-                    <span className="text-[10px] font-bold opacity-75 ml-2">{t.currency}</span>
-                  </button>
-                ))}
+                {state.trips.length === 0 ? (
+                  <p className="text-xs text-[var(--ts-text-muted)] px-1 py-2">
+                    No trips yet. Tap + New Trip to get started.
+                  </p>
+                ) : (
+                  state.trips.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        selectTrip(t.id);
+                        setActiveTab('home');
+                        setDrawerOpen(false);
+                      }}
+                      className={cn(
+                        'w-full flex items-center justify-between min-h-[44px] px-3.5 py-2.5 rounded-xl text-left text-sm font-bold cursor-pointer active:scale-[0.99] transition',
+                        t.id === activeTrip?.id
+                          ? 'bg-[#44C47D]/18 text-[#44C47D] border border-[#44C47D]/35'
+                          : 'bg-[var(--ts-surface)] text-[var(--ts-text)]'
+                      )}
+                    >
+                      <span className="truncate">{t.name}</span>
+                      <span className="text-[10px] font-bold opacity-75 ml-2">{t.currency}</span>
+                    </button>
+                  ))
+                )}
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5 pt-3 border-t border-[var(--ts-border)]">
+            <div className="flex flex-col gap-2 pt-3 border-t border-[var(--ts-border)]">
               <button
                 type="button"
                 onClick={() => {
                   setActiveTab('reports');
                   setDrawerOpen(false);
                 }}
-                className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-[var(--ts-surface)] text-sm font-semibold cursor-pointer"
+                className="flex items-center gap-3 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface)] active:scale-[0.99] text-sm font-semibold cursor-pointer transition"
               >
                 <FileSpreadsheet className="w-4 h-4 text-[#44C47D]" /> Reports & CSV Export
               </button>
@@ -641,9 +650,9 @@ function TripSpendShell() {
                   setActiveTab('profile');
                   setDrawerOpen(false);
                 }}
-                className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-[var(--ts-surface)] text-sm font-semibold cursor-pointer"
+                className="flex items-center gap-3 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface)] active:scale-[0.99] text-sm font-semibold cursor-pointer transition"
               >
-                <User className="w-4 h-4 text-sky-400" /> Profile & Cloud Sync
+                <User className="w-4 h-4 text-sky-400" /> Profile & Account
               </button>
             </div>
           </aside>

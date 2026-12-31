@@ -139,7 +139,7 @@ export function GroupsView() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-4 sm:gap-5">
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-x-4 gap-y-2.5 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--ts-border)]">
                   <div className="text-left sm:text-right">
                     <p className="text-[10px] uppercase font-bold text-[var(--ts-text-muted)]">
                       Paid

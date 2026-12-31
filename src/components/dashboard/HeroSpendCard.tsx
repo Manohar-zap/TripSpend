@@ -196,13 +196,13 @@ export function HeroSpendCard({
       </div>
 
       {/* Main total figure */}
-      <div className="relative z-10 mt-6 sm:mt-7">
-        <p className="text-[15px] font-medium text-white/95">Total Expenses</p>
-        <div className="flex flex-wrap items-baseline justify-between gap-3 mt-1">
-          <h1 className="text-[44px] sm:text-[52px] font-extrabold leading-none tracking-tight tabular-nums drop-shadow-sm">
+      <div className="relative z-10 mt-5 sm:mt-7">
+        <p className="text-[14px] sm:text-[15px] font-medium text-white/95">Total Expenses</p>
+        <div className="flex flex-wrap items-baseline justify-between gap-2.5 mt-1">
+          <h1 className="text-[38px] sm:text-[52px] font-extrabold leading-none tracking-tight tabular-nums drop-shadow-sm break-all">
             {formatMoney(totalSpent, trip.currency)}
           </h1>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/15 backdrop-blur-sm text-xs font-semibold text-white/95 tabular-nums">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/15 backdrop-blur-sm text-[11px] sm:text-xs font-semibold text-white/95 tabular-nums whitespace-nowrap">
             {expenseCount} {expenseCount === 1 ? 'expense' : 'expenses'} · {members.length} members
           </span>
         </div>
