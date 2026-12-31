@@ -105,10 +105,16 @@ export function Sidebar({ activeTab, onSelect, onAddExpense, onOpenNewTrip }: Si
           </div>
           {activeTrip && (
             <div className="flex items-center justify-between mt-2 text-[11px] text-[var(--ts-text-muted)]">
-              <span className="truncate">{activeTrip.destination}</span>
-              <span className="font-semibold text-[var(--ts-text-secondary)] shrink-0 ml-2 tabular-nums">
-                {formatMoney(activeTrip.budget, activeTrip.currency, { compact: true })} budget
+              <span className="truncate">
+                {activeTrip.destination && activeTrip.destination !== activeTrip.name
+                  ? activeTrip.destination
+                  : `${activeTrip.status === 'active' ? 'Active trip' : activeTrip.status}`}
               </span>
+              {activeTrip.budget > 0 && (
+                <span className="font-semibold text-[var(--ts-text-secondary)] shrink-0 ml-2 tabular-nums">
+                  {formatMoney(activeTrip.budget, activeTrip.currency, { compact: true })} budget
+                </span>
+              )}
             </div>
           )}
         </div>

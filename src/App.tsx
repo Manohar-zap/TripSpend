@@ -213,7 +213,10 @@ function TripSpendShell() {
               </p>
               {activeTrip && (
                 <p className="text-[11px] text-[var(--ts-text-muted)] truncate">
-                  {activeTrip.destination} · {tripMembers.length} members
+                  {activeTrip.destination && activeTrip.destination !== activeTrip.name
+                    ? `${activeTrip.destination} · `
+                    : ''}
+                  {tripMembers.length} {tripMembers.length === 1 ? 'member' : 'members'}
                 </p>
               )}
             </div>

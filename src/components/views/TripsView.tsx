@@ -154,9 +154,11 @@ export function TripsView({ onCreateTrip, onEditTrip, onOpenTrip }: TripsViewPro
                   </div>
                   <div className="absolute bottom-3 left-4 right-4 text-white">
                     <h3 className="text-xl font-extrabold leading-tight truncate">{trip.name}</h3>
-                    <p className="text-xs text-white/85 flex items-center gap-1 mt-0.5 truncate">
-                      <MapPin className="w-3 h-3 shrink-0" /> {trip.destination}
-                    </p>
+                    {trip.destination && trip.destination !== trip.name && (
+                      <p className="text-xs text-white/85 flex items-center gap-1 mt-0.5 truncate">
+                        <MapPin className="w-3 h-3 shrink-0" /> {trip.destination}
+                      </p>
+                    )}
                   </div>
                 </button>
 
@@ -164,7 +166,9 @@ export function TripsView({ onCreateTrip, onEditTrip, onOpenTrip }: TripsViewPro
                   <div className="flex items-center justify-between text-xs text-[var(--ts-text-muted)]">
                     <span className="inline-flex items-center gap-1">
                       <Calendar className="w-3.5 h-3.5" />
-                      {formatShortDate(trip.startDate)} – {formatShortDate(trip.endDate)}
+                      {trip.startDate === trip.endDate
+                        ? formatShortDate(trip.startDate)
+                        : `${formatShortDate(trip.startDate)} – ${formatShortDate(trip.endDate)}`}
                     </span>
                     <span className="inline-flex items-center gap-1 font-semibold">
                       <Users className="w-3.5 h-3.5" /> {members.length} members

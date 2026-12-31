@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ImagePlus } from 'lucide-react';
 import { useTripSpend } from '../../context/TripSpendContext';
 import { CURRENCIES } from '../../lib/currencies';
-import type { CurrencyCode, Trip, TripStatus } from '../../types';
+import type { CurrencyCode, Trip } from '../../types';
 import { Modal } from '../ui/Primitives';
 
 interface TripFormModalProps {
@@ -34,17 +34,9 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
   const { state, createTrip, updateTrip, pushToast } = useTripSpend();
 
   const [name, setName] = useState('');
-  const [destination, setDestination] = useState('');
   const [description, setDescription] = useState('');
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 5);
-    return d.toISOString().slice(0, 10);
-  });
-  const [budget, setBudget] = useState('25000');
+  const [budget, setBudget] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>(state.currentUser.defaultCurrency);
-  const [status, setStatus] = useState<TripStatus>('active');
   const [coverImageUrl, setCoverImageUrl] = useState(PRESET_COVERS[1].url);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,26 +45,15 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
     setError(null);
     if (editingTrip) {
       setName(editingTrip.name);
-      setDestination(editingTrip.destination);
       setDescription(editingTrip.description);
-      setStartDate(editingTrip.startDate);
-      setEndDate(editingTrip.endDate);
-      setBudget(String(editingTrip.budget));
+      setBudget(editingTrip.budget > 0 ? String(editingTrip.budget) : '');
       setCurrency(editingTrip.currency);
-      setStatus(editingTrip.status);
       setCoverImageUrl(editingTrip.coverImageUrl ?? PRESET_COVERS[0].url);
     } else {
       setName('');
-      setDestination('');
       setDescription('');
-      const today = new Date().toISOString().slice(0, 10);
-      const later = new Date();
-      later.setDate(later.getDate() + 5);
-      setStartDate(today);
-      setEndDate(later.toISOString().slice(0, 10));
-      setBudget('25000');
+      setBudget('');
       setCurrency(state.currentUser.defaultCurrency);
-      setStatus('active');
       setCoverImageUrl(PRESET_COVERS[1].url);
     }
   }, [open, editingTrip, state.currentUser.defaultCurrency]);
@@ -81,7 +62,7 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 2 * 1024 * 1024) {
-      pushToast('Cover image must be under 2 MB in local mode.', 'error');
+      pushToast('Cover image must be under 2 MB.', 'error');
       return;
     }
     const reader = new FileReader();
@@ -91,34 +72,41 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !destination.trim()) {
-      setError('Trip name and destination are required.');
+    const cleanName = name.trim();
+    if (!cleanName) {
+      setError('Trip name is required.');
       return;
     }
-    if (endDate < startDate) {
-      setError('End date must be on or after start date.');
-      return;
-    }
-    const budgetNum = Number(budget) || 0;
-    if (budgetNum < 0) {
+    const budgetNum = budget.trim() ? Number(budget) : 0;
+    if (Number.isNaN(budgetNum) || budgetNum < 0) {
       setError('Budget cannot be negative.');
       return;
     }
 
-    const data = {
-      name,
-      destination,
-      description,
-      startDate,
-      endDate,
-      budget: budgetNum,
-      currency,
-      status,
-      coverImageUrl,
-    };
+    const today = new Date().toISOString().slice(0, 10);
 
-    if (editingTrip) updateTrip(editingTrip.id, data);
-    else createTrip(data);
+    if (editingTrip) {
+      updateTrip(editingTrip.id, {
+        name: cleanName,
+        destination: editingTrip.destination || cleanName,
+        description,
+        budget: budgetNum,
+        currency,
+        coverImageUrl,
+      });
+    } else {
+      createTrip({
+        name: cleanName,
+        destination: cleanName,
+        description,
+        startDate: today,
+        endDate: today,
+        budget: budgetNum,
+        currency,
+        status: 'active',
+        coverImageUrl,
+      });
+    }
     onClose();
   };
 
@@ -127,7 +115,7 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
       open={open}
       onClose={onClose}
       title={editingTrip ? 'Edit Trip' : 'Create New Trip'}
-      subtitle="Set dates, budget, currency, and cover destination"
+      subtitle="Pick a cover, name your trip, and set your budget"
     >
       <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
         {error && (
@@ -159,61 +147,22 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
-              Trip Name *
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Kerala Backwaters"
-              required
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
-              Destination *
-            </label>
-            <input
-              type="text"
-              value={destination}
-              onChange={(e) => setDestination(e.target.value)}
-              placeholder="e.g., Alleppey & Munnar"
-              required
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
-            />
-          </div>
+        <div>
+          <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
+            Trip Name *
+          </label>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g., Kerala Trip, Goa Crew, Paris"
+            required
+            autoFocus
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
+          />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
-              Start Date
-            </label>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
-              End Date
-            </label>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
               Budget
@@ -224,6 +173,7 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
               step="1"
               value={budget}
               onChange={(e) => setBudget(e.target.value)}
+              placeholder="Optional"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
             />
           </div>
@@ -243,20 +193,6 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
               ))}
             </select>
           </div>
-          <div>
-            <label className="text-xs font-semibold text-[var(--ts-text-secondary)] block mb-1">
-              Status
-            </label>
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value as TripStatus)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
-            >
-              <option value="active">Active</option>
-              <option value="completed">Completed</option>
-              <option value="archived">Archived</option>
-            </select>
-          </div>
         </div>
 
         <div>
@@ -267,7 +203,7 @@ export function TripFormModal({ open, onClose, editingTrip }: TripFormModalProps
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Brief trip plan, itinerary notes..."
+            placeholder="Optional notes about the trip..."
             className="w-full px-3.5 py-2 rounded-xl bg-[var(--ts-surface-2)] border border-[var(--ts-border)] text-sm resize-none focus:outline-none focus:ring-2 focus:ring-[#44C47D]/50"
           />
         </div>
