@@ -1,3 +1,4 @@
+import type { User } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { MEMBER_AVATAR_COLORS, round2 } from './utils';
 import type {
@@ -25,50 +26,34 @@ export interface CloudWorkspaceData {
   activities: ActivityLog[];
 }
 
-/**
- * Fetches the authenticated user's complete TripSpend workspace from Supabase Postgres.
- */
-export async function fetchCloudWorkspace(userId: string): Promise<CloudWorkspaceData> {
-  if (!supabase) throw new Error('Supabase client is not configured.');
-
-  const { data: profileRow, error: profileErr } = await supabase
-    .from('profiles')
-    .select('id, email, full_name, avatar_url, default_currency')
-    .eq('id', userId)
-    .maybeSingle();
-
-  if (profileErr) throw profileErr;
-
-  const { data: authData } = await supabase.auth.getUser();
-  const authUser = authData.user;
-  const authMeta = authUser?.user_metadata ?? {};
-
-  const profile: UserProfile = {
-    id: userId,
+export function buildProfileFromAuthUser(authUser: User): UserProfile {
+  const authMeta = authUser.user_metadata ?? {};
+  return {
+    id: authUser.id,
     name:
-      profileRow?.full_name ||
       (authMeta.full_name as string) ||
       (authMeta.name as string) ||
-      authUser?.email?.split('@')[0] ||
+      authUser.email?.split('@')[0] ||
       'Traveler',
-    email: profileRow?.email || authUser?.email || '',
-    avatarUrl: profileRow?.avatar_url || (authMeta.avatar_url as string) || undefined,
-    defaultCurrency: (profileRow?.default_currency as CurrencyCode) || 'INR',
-    authProvider: authUser?.app_metadata?.provider === 'google' ? 'google' : 'email',
+    email: authUser.email || '',
+    avatarUrl: (authMeta.avatar_url as string) || undefined,
+    defaultCurrency: (authMeta.default_currency as CurrencyCode) || 'INR',
+    authProvider: authUser.app_metadata?.provider === 'google' ? 'google' : 'email',
   };
+}
 
-  // Ensure profile row exists
-  if (!profileRow && authUser?.email) {
-    await supabase.from('profiles').upsert({
-      id: userId,
-      email: authUser.email,
-      full_name: profile.name,
-      avatar_url: profile.avatarUrl ?? null,
-      default_currency: profile.defaultCurrency,
-    });
-  }
+/**
+ * Fetches the authenticated user's complete TripSpend workspace from Supabase Postgres
+ * in a SINGLE parallel round-trip (zero sequential auth waterfall).
+ */
+export async function fetchCloudWorkspace(
+  userId: string,
+  authUser?: User | null
+): Promise<CloudWorkspaceData> {
+  if (!supabase) throw new Error('Supabase client is not configured.');
 
   const [
+    profileRes,
     tripsRes,
     membersRes,
     expensesRes,
@@ -78,6 +63,11 @@ export async function fetchCloudWorkspace(userId: string): Promise<CloudWorkspac
     notificationsRes,
     activitiesRes,
   ] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, email, full_name, avatar_url, default_currency')
+      .eq('id', userId)
+      .maybeSingle(),
     supabase.from('trips').select('*').order('created_at', { ascending: false }),
     supabase.from('trip_members').select('*').order('joined_at', { ascending: true }),
     supabase.from('expenses').select('*').order('expense_date', { ascending: false }),
@@ -93,6 +83,7 @@ export async function fetchCloudWorkspace(userId: string): Promise<CloudWorkspac
     supabase.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(120),
   ]);
 
+  if (profileRes.error) throw profileRes.error;
   if (tripsRes.error) throw tripsRes.error;
   if (membersRes.error) throw membersRes.error;
   if (expensesRes.error) throw expensesRes.error;
@@ -101,6 +92,30 @@ export async function fetchCloudWorkspace(userId: string): Promise<CloudWorkspac
   if (invitationsRes.error) throw invitationsRes.error;
   if (notificationsRes.error) throw notificationsRes.error;
   if (activitiesRes.error) throw activitiesRes.error;
+
+  const profileRow = profileRes.data;
+  const fallbackProfile = authUser ? buildProfileFromAuthUser(authUser) : null;
+
+  const profile: UserProfile = {
+    id: userId,
+    name: profileRow?.full_name || fallbackProfile?.name || 'Traveler',
+    email: profileRow?.email || fallbackProfile?.email || '',
+    avatarUrl: profileRow?.avatar_url || fallbackProfile?.avatarUrl || undefined,
+    defaultCurrency:
+      (profileRow?.default_currency as CurrencyCode) || fallbackProfile?.defaultCurrency || 'INR',
+    authProvider: fallbackProfile?.authProvider ?? 'email',
+  };
+
+  // Backfill profile row in the background without blocking dashboard render
+  if (!profileRow && profile.email) {
+    void supabase.from('profiles').upsert({
+      id: userId,
+      email: profile.email,
+      full_name: profile.name,
+      avatar_url: profile.avatarUrl ?? null,
+      default_currency: profile.defaultCurrency,
+    });
+  }
 
   const trips: Trip[] = (tripsRes.data ?? []).map((t) => ({
     id: t.id,

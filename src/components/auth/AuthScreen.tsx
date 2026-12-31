@@ -21,8 +21,20 @@ export function AuthScreen() {
   const [currency, setCurrency] = useState<CurrencyCode>('INR');
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const handleGoogleClick = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      setGoogleLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -271,28 +283,38 @@ export function AuthScreen() {
 
               <button
                 type="button"
-                onClick={() => void signInWithGoogle()}
-                className="w-full py-2.5 rounded-2xl bg-white hover:bg-slate-100 text-slate-900 text-sm font-bold shadow-sm flex items-center justify-center gap-2 transition cursor-pointer"
+                disabled={googleLoading || submitting}
+                onClick={() => void handleGoogleClick()}
+                className="w-full py-2.5 rounded-2xl bg-white hover:bg-slate-100 disabled:opacity-70 text-slate-900 text-sm font-bold shadow-sm flex items-center justify-center gap-2 transition cursor-pointer"
               >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#EA4335"
-                    d="M12 10.2v3.9h5.5c-.2 1.2-.9 2.3-2 3l3.2 2.5c1.9-1.7 3-4.3 3-7.3 0-.7-.1-1.4-.2-2.1H12z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 22c2.7 0 5-.9 6.7-2.4l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.6C4.6 19.8 8 22 12 22z"
-                  />
-                  <path
-                    fill="#4A90E2"
-                    d="M6.2 13.8c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8V7.6H2.9C2.3 9 2 10.5 2 12s.3 3 .9 4.4l3.3-2.6z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.8-2.8C16.9 2.9 14.7 2 12 2 8 2 4.6 4.2 2.9 7.6l3.3 2.6c.8-2.5 3.1-4.3 5.8-4.3z"
-                  />
-                </svg>
-                Continue with Google
+                {googleLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                    Redirecting to Google…
+                  </>
+                ) : (
+                  <>
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#EA4335"
+                        d="M12 10.2v3.9h5.5c-.2 1.2-.9 2.3-2 3l3.2 2.5c1.9-1.7 3-4.3 3-7.3 0-.7-.1-1.4-.2-2.1H12z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 22c2.7 0 5-.9 6.7-2.4l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.6C4.6 19.8 8 22 12 22z"
+                      />
+                      <path
+                        fill="#4A90E2"
+                        d="M6.2 13.8c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8V7.6H2.9C2.3 9 2 10.5 2 12s.3 3 .9 4.4l3.3-2.6z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.8-2.8C16.9 2.9 14.7 2 12 2 8 2 4.6 4.2 2.9 7.6l3.3 2.6c.8-2.5 3.1-4.3 5.8-4.3z"
+                      />
+                    </svg>
+                    Continue with Google
+                  </>
+                )}
               </button>
             </>
           )}

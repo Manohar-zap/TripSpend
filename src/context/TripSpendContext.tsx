@@ -1,8 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney } from '../lib/currencies';
 import { calculateMemberBalances, calculateSimplifiedDebts } from '../lib/finance';
+import type { User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { fetchCloudWorkspace, uploadDataUrlToStorage } from '../lib/supabaseService';
+import {
+  buildProfileFromAuthUser,
+  fetchCloudWorkspace,
+  uploadDataUrlToStorage,
+} from '../lib/supabaseService';
 import { makeId, MEMBER_AVATAR_COLORS, round2 } from '../lib/utils';
 import type {
   ActivityLog,
@@ -188,6 +193,8 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isCloudLoading, setIsCloudLoading] = useState<boolean>(isSupabaseConfigured);
   const recentKeysRef = useRef<Set<string>>(new Set());
+  const inFlightSyncRef = useRef<Promise<void> | null>(null);
+  const lastSyncedUserRef = useRef<string | null>(null);
 
   // Persist local mode state (no demo data)
   useEffect(() => {
@@ -226,70 +233,80 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const syncFromCloud = useCallback(
-    async (userId: string) => {
+    async (userId: string, authUser?: User | null) => {
       if (!supabase) return;
-      try {
-        const data = await fetchCloudWorkspace(userId);
-        setState((prev) => ({
-          ...prev,
-          isAuthenticated: true,
-          currentUser: data.profile,
-          trips: data.trips,
-          activeTripId:
-            data.trips.some((t) => t.id === prev.activeTripId)
-              ? prev.activeTripId
-              : data.trips[0]?.id ?? '',
-          members: data.members,
-          expenses: data.expenses,
-          settlements: data.settlements,
-          invitations: data.invitations,
-          notifications: data.notifications,
-          activities: data.activities,
-        }));
-      } catch (err) {
-        pushToast(
-          err instanceof Error ? `Sync error: ${err.message}` : 'Failed to sync with Supabase',
-          'error'
-        );
-      } finally {
-        setIsCloudLoading(false);
-      }
+      if (inFlightSyncRef.current) return inFlightSyncRef.current;
+
+      const task = (async () => {
+        try {
+          const data = await fetchCloudWorkspace(userId, authUser);
+          lastSyncedUserRef.current = userId;
+          setState((prev) => ({
+            ...prev,
+            isAuthenticated: true,
+            currentUser: data.profile,
+            trips: data.trips,
+            activeTripId:
+              data.trips.some((t) => t.id === prev.activeTripId)
+                ? prev.activeTripId
+                : data.trips[0]?.id ?? '',
+            members: data.members,
+            expenses: data.expenses,
+            settlements: data.settlements,
+            invitations: data.invitations,
+            notifications: data.notifications,
+            activities: data.activities,
+          }));
+        } catch (err) {
+          pushToast(
+            err instanceof Error ? `Sync error: ${err.message}` : 'Failed to sync with Supabase',
+            'error'
+          );
+        } finally {
+          inFlightSyncRef.current = null;
+          setIsCloudLoading(false);
+        }
+      })();
+
+      inFlightSyncRef.current = task;
+      return task;
     },
     [pushToast]
   );
 
-  // Supabase Auth & Realtime subscription lifecycle
+  // Supabase Auth lifecycle (single deduplicated path, instant UI reveal on OAuth return)
   useEffect(() => {
     if (!supabase) {
       setIsCloudLoading(false);
       return;
     }
 
-    let active = true;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      const uid = data.session?.user?.id;
-      if (uid) {
-        void syncFromCloud(uid);
-      } else {
-        setIsCloudLoading(false);
-      }
-    });
-
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user?.id) {
-        setIsCloudLoading(true);
-        void syncFromCloud(session.user.id);
-      } else {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      const user = session?.user;
+      if (!user) {
+        lastSyncedUserRef.current = null;
         setState((prev) => ({ ...createEmptyState(), theme: prev.theme }));
         setIsCloudLoading(false);
+        return;
       }
+
+      // Reveal dashboard immediately with session profile metadata while data loads in parallel
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: true,
+        currentUser:
+          prev.currentUser.id === user.id ? prev.currentUser : buildProfileFromAuthUser(user),
+      }));
+      setIsCloudLoading(false);
+
+      // Skip redundant full workspace re-fetch on silent background token refreshes
+      if (event === 'TOKEN_REFRESHED' && lastSyncedUserRef.current === user.id) return;
+      void syncFromCloud(user.id, user);
     });
 
     return () => {
-      active = false;
       subscription.unsubscribe();
     };
   }, [syncFromCloud]);
@@ -506,27 +523,6 @@ export function TripSpendProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       pushToast('Connect Supabase env vars to enable Google OAuth.', 'info');
       return;
-    }
-    const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-    const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-    if (url && key) {
-      try {
-        const res = await fetch(`${url}/auth/v1/settings`, {
-          headers: { apikey: key },
-        });
-        if (res.ok) {
-          const settings = (await res.json()) as { external?: { google?: boolean } };
-          if (settings.external?.google === false) {
-            pushToast(
-              'Google Sign-In is not enabled in Supabase yet. Enable it under Authentication → Providers → Google, or use Email Sign Up for now.',
-              'error'
-            );
-            return;
-          }
-        }
-      } catch {
-        // Proceed to OAuth attempt if pre-check network call fails
-      }
     }
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
