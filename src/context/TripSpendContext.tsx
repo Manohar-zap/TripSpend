@@ -1,0 +1,1416 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { formatMoney } from '../lib/currencies';
+import { calculateMemberBalances, calculateSimplifiedDebts } from '../lib/finance';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { fetchCloudWorkspace, uploadDataUrlToStorage } from '../lib/supabaseService';
+import { makeId, MEMBER_AVATAR_COLORS, round2 } from '../lib/utils';
+import type {
+  ActivityLog,
+  AppState,
+  CurrencyCode,
+  DebtSuggestion,
+  Expense,
+  Invitation,
+  MemberBalance,
+  MemberRole,
+  Settlement,
+  ThemeMode,
+  Trip,
+  TripMember,
+  TripStatus,
+  UserProfile,
+} from '../types';
+
+const STORAGE_KEY = 'tripspend_prod_v1';
+const LEGACY_DEMO_KEY = 'tripspend_state_v1';
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  type: 'success' | 'error' | 'info';
+}
+
+interface TripInput {
+  name: string;
+  destination: string;
+  description: string;
+  startDate: string;
+  endDate: string;
+  budget: number;
+  currency: CurrencyCode;
+  coverImageUrl?: string;
+  status?: TripStatus;
+}
+
+interface ExpenseInput {
+  title: string;
+  description: string;
+  amount: number;
+  category: Expense['category'];
+  paidByMemberId: string;
+  splitMethod: Expense['splitMethod'];
+  participants: Expense['participants'];
+  expenseDate: string;
+  notes?: string;
+  receiptDataUrl?: string;
+  receiptName?: string;
+  idempotencyKey?: string;
+}
+
+interface SettlementInput {
+  fromMemberId: string;
+  toMemberId: string;
+  amount: number;
+  paymentDate: string;
+  notes?: string;
+  status?: Settlement['status'];
+  idempotencyKey?: string;
+}
+
+interface TripSpendContextValue {
+  state: AppState;
+  activeTrip: Trip | undefined;
+  tripMembers: TripMember[];
+  tripExpenses: Expense[];
+  tripSettlements: Settlement[];
+  tripInvitations: Invitation[];
+  tripActivities: ActivityLog[];
+  balances: MemberBalance[];
+  debtSuggestions: DebtSuggestion[];
+  totalSpent: number;
+  remainingBudget: number;
+  budgetUtilization: number;
+  unreadCount: number;
+  isSupabaseReady: boolean;
+  isCloudLoading: boolean;
+  toasts: ToastItem[];
+  dismissToast: (id: string) => void;
+  pushToast: (message: string, type?: ToastItem['type']) => void;
+
+  // Theme & auth
+  toggleTheme: () => void;
+  setTheme: (theme: ThemeMode) => void;
+  updateProfile: (patch: Partial<Pick<UserProfile, 'name' | 'email' | 'defaultCurrency' | 'avatarUrl'>>) => void;
+  startLocalAccount: (data: { name: string; email: string; defaultCurrency: CurrencyCode }) => void;
+  signInWithSupabase: (email: string, password: string) => Promise<void>;
+  signUpWithSupabase: (
+    name: string,
+    email: string,
+    password: string,
+    defaultCurrency?: CurrencyCode
+  ) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
+  signOut: () => Promise<void>;
+
+  // Trips
+  selectTrip: (tripId: string) => void;
+  createTrip: (input: TripInput) => Trip;
+  updateTrip: (tripId: string, patch: Partial<TripInput>) => void;
+  deleteTrip: (tripId: string) => void;
+  setTripCurrency: (tripId: string, currency: CurrencyCode) => void;
+
+  // Members & Invitations
+  addMember: (tripId: string, data: { name: string; email?: string; role?: MemberRole }) => void;
+  updateMemberRole: (memberId: string, role: MemberRole) => void;
+  removeMember: (memberId: string) => { ok: boolean; error?: string };
+  createInvitation: (tripId: string, email?: string, role?: MemberRole) => Invitation;
+  revokeInvitation: (inviteId: string) => void;
+  joinTripByCode: (
+    code: string,
+    memberName?: string
+  ) => { ok: boolean; error?: string; tripName?: string };
+
+  // Expenses
+  addExpense: (input: ExpenseInput) => { ok: boolean; error?: string; expense?: Expense };
+  updateExpense: (expenseId: string, input: ExpenseInput) => { ok: boolean; error?: string };
+  deleteExpense: (expenseId: string) => void;
+
+  // Settlements
+  recordSettlement: (input: SettlementInput) => { ok: boolean; error?: string };
+  markSettlementCompleted: (settlementId: string) => void;
+  deleteSettlement: (settlementId: string) => void;
+
+  // Notifications
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+  clearWorkspaceData: () => void;
+}
+
+const TripSpendContext = createContext<TripSpendContextValue | null>(null);
+
+function createEmptyState(): AppState {
+  return {
+    currentUser: {
+      id: '',
+      name: '',
+      email: '',
+      defaultCurrency: 'INR',
+      authProvider: 'local',
+    },
+    isAuthenticated: false,
+    theme: 'dark',
+    activeTripId: '',
+    trips: [],
+    members: [],
+    expenses: [],
+    settlements: [],
+    invitations: [],
+    notifications: [],
+    activities: [],
+  };
+}
+
+function loadInitialState(): AppState {
+  try {
+    // Purge legacy demo data if present in browser storage
+    localStorage.removeItem(LEGACY_DEMO_KEY);
+    if (isSupabaseConfigured) {
+      // Wait for real Supabase Auth session
+      const themeRaw = localStorage.getItem('tripspend_theme') as ThemeMode | null;
+      return { ...createEmptyState(), theme: themeRaw === 'light' ? 'light' : 'dark' };
+    }
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AppState;
+      if (parsed && Array.isArray(parsed.trips) && parsed.currentUser) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return createEmptyState();
+}
+
+export function TripSpendProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<AppState>(loadInitialState);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [isCloudLoading, setIsCloudLoading] = useState<boolean>(isSupabaseConfigured);
+  const recentKeysRef = useRef<Set<string>>(new Set());
+
+  // Persist local mode state (no demo data)
+  useEffect(() => {
+    try {
+      localStorage.setItem('tripspend_theme', state.theme);
+      if (!isSupabaseConfigured) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [state]);
+
+  // Sync dark/light class to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (state.theme === 'dark') {
+      root.classList.add('dark');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#18222C');
+    } else {
+      root.classList.remove('dark');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#F2F5F9');
+    }
+  }, [state.theme]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback((message: string, type: ToastItem['type'] = 'success') => {
+    const id = makeId('toast');
+    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const syncFromCloud = useCallback(
+    async (userId: string) => {
+      if (!supabase) return;
+      try {
+        const data = await fetchCloudWorkspace(userId);
+        setState((prev) => ({
+          ...prev,
+          isAuthenticated: true,
+          currentUser: data.profile,
+          trips: data.trips,
+          activeTripId:
+            data.trips.some((t) => t.id === prev.activeTripId)
+              ? prev.activeTripId
+              : data.trips[0]?.id ?? '',
+          members: data.members,
+          expenses: data.expenses,
+          settlements: data.settlements,
+          invitations: data.invitations,
+          notifications: data.notifications,
+          activities: data.activities,
+        }));
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? `Sync error: ${err.message}` : 'Failed to sync with Supabase',
+          'error'
+        );
+      } finally {
+        setIsCloudLoading(false);
+      }
+    },
+    [pushToast]
+  );
+
+  // Supabase Auth & Realtime subscription lifecycle
+  useEffect(() => {
+    if (!supabase) {
+      setIsCloudLoading(false);
+      return;
+    }
+
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const uid = data.session?.user?.id;
+      if (uid) {
+        void syncFromCloud(uid);
+      } else {
+        setIsCloudLoading(false);
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user?.id) {
+        setIsCloudLoading(true);
+        void syncFromCloud(session.user.id);
+      } else {
+        setState((prev) => ({ ...createEmptyState(), theme: prev.theme }));
+        setIsCloudLoading(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [syncFromCloud]);
+
+  // Live Realtime updates when authenticated with Supabase
+  useEffect(() => {
+    if (!supabase || !state.isAuthenticated || !state.currentUser.id) return;
+    const uid = state.currentUser.id;
+
+    const channel = supabase
+      .channel(`tripspend_sync_${uid}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, () => {
+        void syncFromCloud(uid);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members' }, () => {
+        void syncFromCloud(uid);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, () => {
+        void syncFromCloud(uid);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'settlements' }, () => {
+        void syncFromCloud(uid);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+        void syncFromCloud(uid);
+      })
+      .subscribe();
+
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [state.isAuthenticated, state.currentUser.id, syncFromCloud]);
+
+  const activeTrip = useMemo(
+    () => state.trips.find((t) => t.id === state.activeTripId) ?? state.trips[0],
+    [state.trips, state.activeTripId]
+  );
+
+  const tripMembers = useMemo(
+    () => (activeTrip ? state.members.filter((m) => m.tripId === activeTrip.id) : []),
+    [state.members, activeTrip]
+  );
+
+  const tripExpenses = useMemo(
+    () =>
+      activeTrip
+        ? state.expenses
+            .filter((e) => e.tripId === activeTrip.id)
+            .sort((a, b) => {
+              const dateCmp = b.expenseDate.localeCompare(a.expenseDate);
+              return dateCmp !== 0 ? dateCmp : b.createdAt.localeCompare(a.createdAt);
+            })
+        : [],
+    [state.expenses, activeTrip]
+  );
+
+  const tripSettlements = useMemo(
+    () =>
+      activeTrip
+        ? state.settlements
+            .filter((s) => s.tripId === activeTrip.id)
+            .sort(
+              (a, b) =>
+                b.paymentDate.localeCompare(a.paymentDate) ||
+                b.createdAt.localeCompare(a.createdAt)
+            )
+        : [],
+    [state.settlements, activeTrip]
+  );
+
+  const tripInvitations = useMemo(
+    () => (activeTrip ? state.invitations.filter((i) => i.tripId === activeTrip.id) : []),
+    [state.invitations, activeTrip]
+  );
+
+  const tripActivities = useMemo(
+    () =>
+      activeTrip
+        ? state.activities
+            .filter((a) => a.tripId === activeTrip.id)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        : [],
+    [state.activities, activeTrip]
+  );
+
+  const balances = useMemo(
+    () => calculateMemberBalances(tripMembers, tripExpenses, tripSettlements),
+    [tripMembers, tripExpenses, tripSettlements]
+  );
+
+  const debtSuggestions = useMemo(() => calculateSimplifiedDebts(balances), [balances]);
+
+  const totalSpent = useMemo(
+    () => round2(tripExpenses.reduce((sum, e) => sum + e.amount, 0)),
+    [tripExpenses]
+  );
+
+  const remainingBudget = useMemo(
+    () => round2((activeTrip?.budget ?? 0) - totalSpent),
+    [activeTrip, totalSpent]
+  );
+
+  const budgetUtilization = useMemo(() => {
+    if (!activeTrip || activeTrip.budget <= 0) return 0;
+    return Math.round((totalSpent / activeTrip.budget) * 100);
+  }, [activeTrip, totalSpent]);
+
+  const unreadCount = useMemo(
+    () => state.notifications.filter((n) => !n.isRead).length,
+    [state.notifications]
+  );
+
+  const setTheme = useCallback((theme: ThemeMode) => {
+    setState((prev) => ({ ...prev, theme }));
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setState((prev) => ({ ...prev, theme: prev.theme === 'dark' ? 'light' : 'dark' }));
+  }, []);
+
+  const startLocalAccount = useCallback(
+    (data: { name: string; email: string; defaultCurrency: CurrencyCode }) => {
+      const uid = state.currentUser.id || makeId('usr');
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: true,
+        currentUser: {
+          id: uid,
+          name: data.name.trim(),
+          email: data.email.trim(),
+          defaultCurrency: data.defaultCurrency,
+          authProvider: 'local',
+        },
+      }));
+      pushToast(`Welcome to TripSpend, ${data.name.trim()}!`);
+    },
+    [pushToast, state.currentUser.id]
+  );
+
+  const updateProfile = useCallback(
+    (patch: Partial<Pick<UserProfile, 'name' | 'email' | 'defaultCurrency' | 'avatarUrl'>>) => {
+      setState((prev) => {
+        const updatedUser = { ...prev.currentUser, ...patch };
+        const updatedMembers = prev.members.map((m) =>
+          m.userId === prev.currentUser.id && patch.name ? { ...m, name: patch.name } : m
+        );
+        return { ...prev, currentUser: updatedUser, members: updatedMembers };
+      });
+      if (supabase && state.currentUser.id) {
+        void supabase
+          .from('profiles')
+          .update({
+            full_name: patch.name,
+            default_currency: patch.defaultCurrency,
+            avatar_url: patch.avatarUrl,
+          })
+          .eq('id', state.currentUser.id)
+          .then(({ error }) => {
+            if (error) pushToast(error.message, 'error');
+          });
+      }
+      pushToast('Profile updated');
+    },
+    [pushToast, state.currentUser.id]
+  );
+
+  const signInWithSupabase = useCallback(
+    async (email: string, password: string) => {
+      if (!supabase) throw new Error('Supabase is not configured yet.');
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      pushToast('Signed in successfully');
+    },
+    [pushToast]
+  );
+
+  const signUpWithSupabase = useCallback(
+    async (
+      name: string,
+      email: string,
+      password: string,
+      defaultCurrency: CurrencyCode = 'INR'
+    ) => {
+      if (!supabase) throw new Error('Supabase is not configured yet.');
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { full_name: name, default_currency: defaultCurrency } },
+      });
+      if (error) throw error;
+      if (data.user) {
+        await supabase.from('profiles').upsert({
+          id: data.user.id,
+          email,
+          full_name: name,
+          default_currency: defaultCurrency,
+        });
+      }
+    },
+    []
+  );
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    if (!supabase) throw new Error('Supabase is not configured yet.');
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: window.location.origin,
+    });
+    if (error) throw error;
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (!supabase) {
+      pushToast('Connect Supabase env vars to enable Google OAuth.', 'info');
+      return;
+    }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) pushToast(error.message, 'error');
+  }, [pushToast]);
+
+  const signOut = useCallback(async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setState((prev) => ({ ...prev, isAuthenticated: false }));
+    pushToast('Signed out safely', 'info');
+  }, [pushToast]);
+
+  const selectTrip = useCallback((tripId: string) => {
+    setState((prev) => ({ ...prev, activeTripId: tripId }));
+  }, []);
+
+  const createTrip = useCallback(
+    (input: TripInput): Trip => {
+      const now = new Date().toISOString();
+      const tripId = isSupabaseConfigured ? crypto.randomUUID() : makeId('trip');
+      const creatorMemberId = isSupabaseConfigured ? crypto.randomUUID() : makeId('mem');
+      const inviteId = isSupabaseConfigured ? crypto.randomUUID() : makeId('inv');
+      const inviteCode = `${
+        input.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase() || 'TRIP'
+      }${Math.floor(100 + Math.random() * 899)}`;
+
+      const trip: Trip = {
+        id: tripId,
+        name: input.name.trim(),
+        destination: input.destination.trim(),
+        description: input.description.trim(),
+        startDate: input.startDate,
+        endDate: input.endDate,
+        budget: Math.max(0, round2(input.budget)),
+        currency: input.currency,
+        coverImageUrl: input.coverImageUrl,
+        status: input.status ?? 'active',
+        createdBy: state.currentUser.id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const creatorMember: TripMember = {
+        id: creatorMemberId,
+        tripId,
+        userId: state.currentUser.id,
+        name: state.currentUser.name,
+        email: state.currentUser.email,
+        color: MEMBER_AVATAR_COLORS[0],
+        role: 'admin',
+        joinedAt: now,
+      };
+      const invite: Invitation = {
+        id: inviteId,
+        tripId,
+        code: inviteCode,
+        role: 'member',
+        status: 'pending',
+        createdAt: now,
+      };
+      const log: ActivityLog = {
+        id: makeId('act'),
+        tripId,
+        actorName: state.currentUser.name,
+        actionType: 'trip_created',
+        summary: `Created trip "${trip.name}" (${trip.destination})`,
+        createdAt: now,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        trips: [trip, ...prev.trips],
+        activeTripId: tripId,
+        members: [...prev.members, creatorMember],
+        invitations: [invite, ...prev.invitations],
+        activities: [log, ...prev.activities],
+      }));
+
+      if (supabase && state.currentUser.id) {
+        void (async () => {
+          try {
+            let finalCover = input.coverImageUrl;
+            if (finalCover?.startsWith('data:')) {
+              finalCover = await uploadDataUrlToStorage('trip-covers', tripId, finalCover, 'cover.jpg');
+            }
+            const { error: tErr } = await supabase.from('trips').insert({
+              id: tripId,
+              name: trip.name,
+              destination: trip.destination,
+              description: trip.description,
+              start_date: trip.startDate,
+              end_date: trip.endDate,
+              budget: trip.budget,
+              currency: trip.currency,
+              cover_image_url: finalCover ?? null,
+              status: trip.status,
+              created_by: state.currentUser.id,
+            });
+            if (tErr) throw tErr;
+            await supabase.from('trip_members').insert({
+              id: creatorMemberId,
+              trip_id: tripId,
+              user_id: state.currentUser.id,
+              display_name: creatorMember.name,
+              email: creatorMember.email ?? null,
+              avatar_color: creatorMember.color,
+              role: 'admin',
+            });
+            await supabase.from('invitations').insert({
+              id: inviteId,
+              trip_id: tripId,
+              invite_code: inviteCode,
+              role: 'member',
+              status: 'pending',
+              created_by: state.currentUser.id,
+            });
+            await supabase.from('activity_logs').insert({
+              trip_id: tripId,
+              actor_name: state.currentUser.name,
+              actor_id: state.currentUser.id,
+              action_type: 'trip_created',
+              summary: log.summary,
+            });
+          } catch (err) {
+            pushToast(err instanceof Error ? err.message : 'Failed to save trip to cloud', 'error');
+          }
+        })();
+      }
+
+      pushToast(`Trip "${trip.name}" created`);
+      return trip;
+    },
+    [pushToast, state.currentUser]
+  );
+
+  const updateTrip = useCallback(
+    (tripId: string, patch: Partial<TripInput>) => {
+      const now = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) =>
+          t.id === tripId
+            ? {
+                ...t,
+                ...patch,
+                budget: patch.budget !== undefined ? Math.max(0, round2(patch.budget)) : t.budget,
+                updatedAt: now,
+              }
+            : t
+        ),
+        activities: [
+          {
+            id: makeId('act'),
+            tripId,
+            actorName: prev.currentUser.name,
+            actionType: 'trip_updated',
+            summary: `Updated trip settings`,
+            createdAt: now,
+          },
+          ...prev.activities,
+        ],
+      }));
+
+      if (supabase) {
+        void (async () => {
+          try {
+            const payload: Record<string, unknown> = {};
+            if (patch.name !== undefined) payload.name = patch.name.trim();
+            if (patch.destination !== undefined) payload.destination = patch.destination.trim();
+            if (patch.description !== undefined) payload.description = patch.description.trim();
+            if (patch.startDate !== undefined) payload.start_date = patch.startDate;
+            if (patch.endDate !== undefined) payload.end_date = patch.endDate;
+            if (patch.budget !== undefined) payload.budget = Math.max(0, round2(patch.budget));
+            if (patch.currency !== undefined) payload.currency = patch.currency;
+            if (patch.status !== undefined) payload.status = patch.status;
+            if (patch.coverImageUrl !== undefined) {
+              payload.cover_image_url = patch.coverImageUrl.startsWith('data:')
+                ? await uploadDataUrlToStorage('trip-covers', tripId, patch.coverImageUrl, 'cover.jpg')
+                : patch.coverImageUrl;
+            }
+            const { error } = await supabase.from('trips').update(payload).eq('id', tripId);
+            if (error) throw error;
+          } catch (err) {
+            pushToast(err instanceof Error ? err.message : 'Failed to update trip', 'error');
+          }
+        })();
+      }
+      pushToast('Trip updated');
+    },
+    [pushToast]
+  );
+
+  const setTripCurrency = useCallback(
+    (tripId: string, currency: CurrencyCode) => {
+      setState((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) => (t.id === tripId ? { ...t, currency } : t)),
+      }));
+      if (supabase) {
+        void supabase.from('trips').update({ currency }).eq('id', tripId);
+      }
+      pushToast(`Display currency switched to ${currency}`, 'info');
+    },
+    [pushToast]
+  );
+
+  const deleteTrip = useCallback(
+    (tripId: string) => {
+      setState((prev) => {
+        const remainingTrips = prev.trips.filter((t) => t.id !== tripId);
+        return {
+          ...prev,
+          trips: remainingTrips,
+          activeTripId:
+            prev.activeTripId === tripId ? remainingTrips[0]?.id ?? '' : prev.activeTripId,
+          members: prev.members.filter((m) => m.tripId !== tripId),
+          expenses: prev.expenses.filter((e) => e.tripId !== tripId),
+          settlements: prev.settlements.filter((s) => s.tripId !== tripId),
+          invitations: prev.invitations.filter((i) => i.tripId !== tripId),
+          activities: prev.activities.filter((a) => a.tripId !== tripId),
+          notifications: prev.notifications.filter((n) => n.tripId !== tripId),
+        };
+      });
+      if (supabase) {
+        void supabase
+          .from('trips')
+          .delete()
+          .eq('id', tripId)
+          .then(({ error }) => {
+            if (error) pushToast(error.message, 'error');
+          });
+      }
+      pushToast('Trip deleted', 'info');
+    },
+    [pushToast]
+  );
+
+  const addMember = useCallback(
+    (tripId: string, data: { name: string; email?: string; role?: MemberRole }) => {
+      const cleanName = data.name.trim();
+      if (!cleanName) return;
+      const now = new Date().toISOString();
+      const memberId = isSupabaseConfigured ? crypto.randomUUID() : makeId('mem');
+      const existingCount = state.members.filter((m) => m.tripId === tripId).length;
+      const color = MEMBER_AVATAR_COLORS[existingCount % MEMBER_AVATAR_COLORS.length];
+      const member: TripMember = {
+        id: memberId,
+        tripId,
+        name: cleanName,
+        email: data.email?.trim() || undefined,
+        color,
+        role: data.role ?? 'member',
+        joinedAt: now,
+      };
+      const tripName = state.trips.find((t) => t.id === tripId)?.name ?? 'trip';
+
+      setState((prev) => ({
+        ...prev,
+        members: [...prev.members, member],
+        activities: [
+          {
+            id: makeId('act'),
+            tripId,
+            actorName: cleanName,
+            actionType: 'member_joined',
+            summary: `${cleanName} joined ${tripName}`,
+            createdAt: now,
+          },
+          ...prev.activities,
+        ],
+        notifications: [
+          {
+            id: makeId('notif'),
+            tripId,
+            title: `New member in ${tripName}`,
+            body: `${cleanName} was added to the group.`,
+            isRead: false,
+            createdAt: now,
+          },
+          ...prev.notifications,
+        ],
+      }));
+
+      if (supabase) {
+        void supabase
+          .from('trip_members')
+          .insert({
+            id: memberId,
+            trip_id: tripId,
+            display_name: cleanName,
+            email: data.email?.trim() || null,
+            avatar_color: color,
+            role: member.role,
+          })
+          .then(({ error }) => {
+            if (error) pushToast(error.message, 'error');
+          });
+      }
+      pushToast(`${cleanName} added to trip`);
+    },
+    [pushToast, state.members, state.trips]
+  );
+
+  const updateMemberRole = useCallback(
+    (memberId: string, role: MemberRole) => {
+      setState((prev) => ({
+        ...prev,
+        members: prev.members.map((m) => (m.id === memberId ? { ...m, role } : m)),
+      }));
+      if (supabase) {
+        void supabase.from('trip_members').update({ role }).eq('id', memberId);
+      }
+      pushToast(`Member role updated to ${role}`);
+    },
+    [pushToast]
+  );
+
+  const removeMember = useCallback(
+    (memberId: string): { ok: boolean; error?: string } => {
+      const usedInExpense = state.expenses.some(
+        (e) =>
+          e.paidByMemberId === memberId ||
+          e.participants.some((p) => p.memberId === memberId)
+      );
+      if (usedInExpense) {
+        return {
+          ok: false,
+          error: 'Cannot remove a member who is part of existing expenses. Update or delete those expenses first.',
+        };
+      }
+      const member = state.members.find((m) => m.id === memberId);
+      setState((prev) => ({
+        ...prev,
+        members: prev.members.filter((m) => m.id !== memberId),
+        activities: member
+          ? [
+              {
+                id: makeId('act'),
+                tripId: member.tripId,
+                actorName: prev.currentUser.name,
+                actionType: 'member_removed',
+                summary: `Removed ${member.name} from trip`,
+                createdAt: new Date().toISOString(),
+              },
+              ...prev.activities,
+            ]
+          : prev.activities,
+      }));
+      if (supabase) {
+        void supabase.from('trip_members').delete().eq('id', memberId);
+      }
+      pushToast('Member removed', 'info');
+      return { ok: true };
+    },
+    [pushToast, state.expenses, state.members]
+  );
+
+  const createInvitation = useCallback(
+    (tripId: string, email?: string, role: MemberRole = 'member'): Invitation => {
+      const id = isSupabaseConfigured ? crypto.randomUUID() : makeId('inv');
+      const code = `TS${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      const invite: Invitation = {
+        id,
+        tripId,
+        code,
+        invitedEmail: email?.trim() || undefined,
+        role,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        invitations: [invite, ...prev.invitations],
+      }));
+      if (supabase && state.currentUser.id) {
+        void supabase.from('invitations').insert({
+          id,
+          trip_id: tripId,
+          invite_code: code,
+          invited_email: invite.invitedEmail ?? null,
+          role,
+          status: 'pending',
+          created_by: state.currentUser.id,
+        });
+      }
+      pushToast(`Invite code ${code} created`);
+      return invite;
+    },
+    [pushToast, state.currentUser.id]
+  );
+
+  const revokeInvitation = useCallback(
+    (inviteId: string) => {
+      setState((prev) => ({
+        ...prev,
+        invitations: prev.invitations.map((i) =>
+          i.id === inviteId ? { ...i, status: 'revoked' } : i
+        ),
+      }));
+      if (supabase) {
+        void supabase.from('invitations').update({ status: 'revoked' }).eq('id', inviteId);
+      }
+      pushToast('Invitation revoked', 'info');
+    },
+    [pushToast]
+  );
+
+  const joinTripByCode = useCallback(
+    (code: string, memberName?: string): { ok: boolean; error?: string; tripName?: string } => {
+      const normalized = code.trim().toUpperCase();
+      if (supabase && state.currentUser.id) {
+        void (async () => {
+          const { data: joinedTripId, error } = await supabase.rpc('join_trip_by_invite_code', {
+            p_code: normalized,
+            p_display_name: memberName?.trim() || state.currentUser.name,
+          });
+          if (error) {
+            pushToast(error.message, 'error');
+            return;
+          }
+          await syncFromCloud(state.currentUser.id);
+          if (joinedTripId) {
+            setState((prev) => ({ ...prev, activeTripId: String(joinedTripId) }));
+          }
+          pushToast('Joined trip successfully!');
+        })();
+        return { ok: true, tripName: 'Invited Trip' };
+      }
+
+      const invite = state.invitations.find(
+        (i) => i.code.toUpperCase() === normalized && i.status === 'pending'
+      );
+      if (!invite) {
+        return { ok: false, error: 'Invalid or expired invite code.' };
+      }
+      const trip = state.trips.find((t) => t.id === invite.tripId);
+      if (!trip) {
+        return { ok: false, error: 'Trip associated with this invite no longer exists.' };
+      }
+      addMember(trip.id, {
+        name: memberName?.trim() || state.currentUser.name,
+        email: state.currentUser.email,
+        role: invite.role,
+      });
+      setState((prev) => ({
+        ...prev,
+        activeTripId: trip.id,
+        invitations: prev.invitations.map((i) =>
+          i.id === invite.id ? { ...i, status: 'accepted' } : i
+        ),
+      }));
+      return { ok: true, tripName: trip.name };
+    },
+    [addMember, pushToast, state.currentUser, state.invitations, state.trips, syncFromCloud]
+  );
+
+  const addExpense = useCallback(
+    (input: ExpenseInput): { ok: boolean; error?: string; expense?: Expense } => {
+      if (!activeTrip) return { ok: false, error: 'No active trip selected.' };
+      if (input.amount <= 0) return { ok: false, error: 'Amount must be positive.' };
+      if (input.participants.length === 0) {
+        return { ok: false, error: 'Select at least one participant.' };
+      }
+      const key = input.idempotencyKey ?? makeId('ekey');
+      if (recentKeysRef.current.has(key) || state.expenses.some((e) => e.idempotencyKey === key)) {
+        return { ok: false, error: 'Duplicate expense submission prevented.' };
+      }
+      recentKeysRef.current.add(key);
+
+      const now = new Date().toISOString();
+      const expenseId = isSupabaseConfigured ? crypto.randomUUID() : makeId('exp');
+      const expense: Expense = {
+        id: expenseId,
+        tripId: activeTrip.id,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        amount: round2(input.amount),
+        category: input.category,
+        paidByMemberId: input.paidByMemberId,
+        splitMethod: input.splitMethod,
+        participants: input.participants,
+        expenseDate: input.expenseDate,
+        notes: input.notes?.trim() || undefined,
+        receiptDataUrl: input.receiptDataUrl,
+        receiptName: input.receiptName,
+        createdBy: state.currentUser.id,
+        idempotencyKey: key,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const payerName =
+        state.members.find((m) => m.id === input.paidByMemberId)?.name ?? state.currentUser.name;
+      const amtLabel = formatMoney(expense.amount, activeTrip.currency);
+
+      setState((prev) => ({
+        ...prev,
+        expenses: [expense, ...prev.expenses],
+        activities: [
+          {
+            id: makeId('act'),
+            tripId: activeTrip.id,
+            actorName: payerName,
+            actionType: 'expense_added',
+            summary: `Added "${expense.title}" (${amtLabel}) • ${expense.splitMethod} split`,
+            createdAt: now,
+          },
+          ...prev.activities,
+        ],
+        notifications: [
+          {
+            id: makeId('notif'),
+            tripId: activeTrip.id,
+            title: `Expense added in ${activeTrip.name}`,
+            body: `${payerName} added ${expense.title} (${amtLabel}).`,
+            isRead: false,
+            createdAt: now,
+          },
+          ...prev.notifications,
+        ],
+      }));
+
+      if (supabase && state.currentUser.id) {
+        void (async () => {
+          try {
+            let receiptUrl = input.receiptDataUrl;
+            if (receiptUrl?.startsWith('data:')) {
+              receiptUrl = await uploadDataUrlToStorage(
+                'receipts',
+                activeTrip.id,
+                receiptUrl,
+                input.receiptName ?? 'receipt.jpg'
+              );
+            }
+            const { error: eErr } = await supabase.from('expenses').insert({
+              id: expenseId,
+              trip_id: activeTrip.id,
+              title: expense.title,
+              description: expense.description,
+              amount: expense.amount,
+              category: expense.category,
+              paid_by_member_id: expense.paidByMemberId,
+              split_method: expense.splitMethod,
+              expense_date: expense.expenseDate,
+              notes: expense.notes ?? '',
+              receipt_url: receiptUrl ?? null,
+              created_by: state.currentUser.id,
+              idempotency_key: key,
+            });
+            if (eErr) throw eErr;
+            await supabase.from('expense_participants').insert(
+              expense.participants.map((p) => ({
+                expense_id: expenseId,
+                member_id: p.memberId,
+                share_amount: p.shareAmount,
+                share_percentage: p.percentage ?? null,
+                share_weight: p.shares ?? null,
+              }))
+            );
+            await supabase.from('activity_logs').insert({
+              trip_id: activeTrip.id,
+              actor_name: payerName,
+              actor_id: state.currentUser.id,
+              action_type: 'expense_added',
+              summary: `Added "${expense.title}" (${amtLabel}) • ${expense.splitMethod} split`,
+            });
+          } catch (err) {
+            pushToast(err instanceof Error ? err.message : 'Failed to save expense', 'error');
+          }
+        })();
+      }
+
+      pushToast(`Added ${expense.title} (${amtLabel})`);
+      return { ok: true, expense };
+    },
+    [activeTrip, pushToast, state.currentUser.id, state.currentUser.name, state.expenses, state.members]
+  );
+
+  const updateExpense = useCallback(
+    (expenseId: string, input: ExpenseInput): { ok: boolean; error?: string } => {
+      if (input.amount <= 0) return { ok: false, error: 'Amount must be positive.' };
+      if (input.participants.length === 0) {
+        return { ok: false, error: 'Select at least one participant.' };
+      }
+      const existing = state.expenses.find((e) => e.id === expenseId);
+      if (!existing) return { ok: false, error: 'Expense not found.' };
+      const now = new Date().toISOString();
+      const trip = state.trips.find((t) => t.id === existing.tripId);
+      const amtLabel = formatMoney(input.amount, trip?.currency ?? 'INR');
+
+      setState((prev) => ({
+        ...prev,
+        expenses: prev.expenses.map((e) =>
+          e.id === expenseId
+            ? {
+                ...e,
+                title: input.title.trim(),
+                description: input.description.trim(),
+                amount: round2(input.amount),
+                category: input.category,
+                paidByMemberId: input.paidByMemberId,
+                splitMethod: input.splitMethod,
+                participants: input.participants,
+                expenseDate: input.expenseDate,
+                notes: input.notes?.trim() || undefined,
+                receiptDataUrl: input.receiptDataUrl,
+                receiptName: input.receiptName,
+                updatedAt: now,
+              }
+            : e
+        ),
+        activities: [
+          {
+            id: makeId('act'),
+            tripId: existing.tripId,
+            actorName: prev.currentUser.name,
+            actionType: 'expense_updated',
+            summary: `Updated "${input.title.trim()}" (${amtLabel})`,
+            createdAt: now,
+          },
+          ...prev.activities,
+        ],
+      }));
+
+      if (supabase) {
+        void (async () => {
+          try {
+            let receiptUrl = input.receiptDataUrl;
+            if (receiptUrl?.startsWith('data:')) {
+              receiptUrl = await uploadDataUrlToStorage(
+                'receipts',
+                existing.tripId,
+                receiptUrl,
+                input.receiptName ?? 'receipt.jpg'
+              );
+            }
+            const { error } = await supabase
+              .from('expenses')
+              .update({
+                title: input.title.trim(),
+                description: input.description.trim(),
+                amount: round2(input.amount),
+                category: input.category,
+                paid_by_member_id: input.paidByMemberId,
+                split_method: input.splitMethod,
+                expense_date: input.expenseDate,
+                notes: input.notes?.trim() ?? '',
+                receipt_url: receiptUrl ?? null,
+              })
+              .eq('id', expenseId);
+            if (error) throw error;
+            await supabase.from('expense_participants').delete().eq('expense_id', expenseId);
+            await supabase.from('expense_participants').insert(
+              input.participants.map((p) => ({
+                expense_id: expenseId,
+                member_id: p.memberId,
+                share_amount: p.shareAmount,
+                share_percentage: p.percentage ?? null,
+                share_weight: p.shares ?? null,
+              }))
+            );
+          } catch (err) {
+            pushToast(err instanceof Error ? err.message : 'Failed to update expense', 'error');
+          }
+        })();
+      }
+      pushToast('Expense updated');
+      return { ok: true };
+    },
+    [pushToast, state.expenses, state.trips]
+  );
+
+  const deleteExpense = useCallback(
+    (expenseId: string) => {
+      const existing = state.expenses.find((e) => e.id === expenseId);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        expenses: prev.expenses.filter((e) => e.id !== expenseId),
+        activities: [
+          {
+            id: makeId('act'),
+            tripId: existing.tripId,
+            actorName: prev.currentUser.name,
+            actionType: 'expense_deleted',
+            summary: `Deleted expense "${existing.title}"`,
+            createdAt: now,
+          },
+          ...prev.activities,
+        ],
+      }));
+      if (supabase) {
+        void supabase.from('expenses').delete().eq('id', expenseId);
+      }
+      pushToast(`Deleted "${existing.title}"`, 'info');
+    },
+    [pushToast, state.expenses]
+  );
+
+  const recordSettlement = useCallback(
+    (input: SettlementInput): { ok: boolean; error?: string } => {
+      if (!activeTrip) return { ok: false, error: 'No active trip selected.' };
+      if (input.fromMemberId === input.toMemberId) {
+        return { ok: false, error: 'Sender and receiver must be different members.' };
+      }
+      if (input.amount <= 0) {
+        return { ok: false, error: 'Settlement amount must be greater than zero.' };
+      }
+      const key =
+        input.idempotencyKey ??
+        `${activeTrip.id}_${input.fromMemberId}_${input.toMemberId}_${round2(input.amount)}_${input.paymentDate}`;
+      if (
+        recentKeysRef.current.has(key) ||
+        state.settlements.some((s) => s.idempotencyKey === key)
+      ) {
+        return {
+          ok: false,
+          error: 'A matching settlement for this exact amount and date was already recorded.',
+        };
+      }
+      recentKeysRef.current.add(key);
+
+      const now = new Date().toISOString();
+      const settlementId = isSupabaseConfigured ? crypto.randomUUID() : makeId('set');
+      const settlement: Settlement = {
+        id: settlementId,
+        tripId: activeTrip.id,
+        fromMemberId: input.fromMemberId,
+        toMemberId: input.toMemberId,
+        amount: round2(input.amount),
+        paymentDate: input.paymentDate,
+        notes: input.notes?.trim() || undefined,
+        status: input.status ?? 'completed',
+        idempotencyKey: key,
+        createdBy: state.currentUser.id,
+        createdAt: now,
+      };
+      const fromName = state.members.find((m) => m.id === input.fromMemberId)?.name ?? 'Member';
+      const toName = state.members.find((m) => m.id === input.toMemberId)?.name ?? 'Member';
+      const amtLabel = formatMoney(settlement.amount, activeTrip.currency);
+
+      setState((prev) => ({
+        ...prev,
+        settlements: [settlement, ...prev.settlements],
+        activities: [
+          {
+            id: makeId('act'),
+            tripId: activeTrip.id,
+            actorName: fromName,
+            actionType: 'settlement_recorded',
+            summary: `${fromName} settled ${amtLabel} with ${toName}`,
+            createdAt: now,
+          },
+          ...prev.activities,
+        ],
+      }));
+
+      if (supabase && state.currentUser.id) {
+        void supabase
+          .from('settlements')
+          .insert({
+            id: settlementId,
+            trip_id: activeTrip.id,
+            from_member_id: settlement.fromMemberId,
+            to_member_id: settlement.toMemberId,
+            amount: settlement.amount,
+            payment_date: settlement.paymentDate,
+            notes: settlement.notes ?? '',
+            status: settlement.status,
+            idempotency_key: key,
+            created_by: state.currentUser.id,
+          })
+          .then(({ error }) => {
+            if (error) pushToast(error.message, 'error');
+          });
+      }
+      pushToast(`Recorded payment: ${fromName} → ${toName} (${amtLabel})`);
+      return { ok: true };
+    },
+    [activeTrip, pushToast, state.currentUser.id, state.members, state.settlements]
+  );
+
+  const markSettlementCompleted = useCallback(
+    (settlementId: string) => {
+      setState((prev) => ({
+        ...prev,
+        settlements: prev.settlements.map((s) =>
+          s.id === settlementId ? { ...s, status: 'completed' } : s
+        ),
+      }));
+      if (supabase) {
+        void supabase.from('settlements').update({ status: 'completed' }).eq('id', settlementId);
+      }
+      pushToast('Payment marked completed');
+    },
+    [pushToast]
+  );
+
+  const deleteSettlement = useCallback(
+    (settlementId: string) => {
+      setState((prev) => ({
+        ...prev,
+        settlements: prev.settlements.filter((s) => s.id !== settlementId),
+      }));
+      if (supabase) {
+        void supabase.from('settlements').delete().eq('id', settlementId);
+      }
+      pushToast('Settlement removed', 'info');
+    },
+    [pushToast]
+  );
+
+  const markNotificationRead = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
+    }));
+    if (supabase) {
+      void supabase.from('notifications').update({ is_read: true }).eq('id', id);
+    }
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => ({ ...n, isRead: true })),
+    }));
+    if (supabase && state.currentUser.id) {
+      void supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('user_id', state.currentUser.id)
+        .eq('is_read', false);
+    }
+    pushToast('All notifications marked as read', 'info');
+  }, [pushToast, state.currentUser.id]);
+
+  const clearWorkspaceData = useCallback(() => {
+    recentKeysRef.current.clear();
+    localStorage.removeItem(STORAGE_KEY);
+    setState((prev) => ({
+      ...createEmptyState(),
+      theme: prev.theme,
+      currentUser: prev.currentUser,
+      isAuthenticated: prev.isAuthenticated,
+    }));
+    pushToast('Local workspace cleared', 'info');
+  }, [pushToast]);
+
+  const value: TripSpendContextValue = {
+    state,
+    activeTrip,
+    tripMembers,
+    tripExpenses,
+    tripSettlements,
+    tripInvitations,
+    tripActivities,
+    balances,
+    debtSuggestions,
+    totalSpent,
+    remainingBudget,
+    budgetUtilization,
+    unreadCount,
+    isSupabaseReady: isSupabaseConfigured,
+    isCloudLoading,
+    toasts,
+    dismissToast,
+    pushToast,
+    toggleTheme,
+    setTheme,
+    updateProfile,
+    startLocalAccount,
+    signInWithSupabase,
+    signUpWithSupabase,
+    sendPasswordReset,
+    signInWithGoogle,
+    signOut,
+    selectTrip,
+    createTrip,
+    updateTrip,
+    deleteTrip,
+    setTripCurrency,
+    addMember,
+    updateMemberRole,
+    removeMember,
+    createInvitation,
+    revokeInvitation,
+    joinTripByCode,
+    addExpense,
+    updateExpense,
+    deleteExpense,
+    recordSettlement,
+    markSettlementCompleted,
+    deleteSettlement,
+    markNotificationRead,
+    markAllNotificationsRead,
+    clearWorkspaceData,
+  };
+
+  return <TripSpendContext.Provider value={value}>{children}</TripSpendContext.Provider>;
+}
+
+export function useTripSpend() {
+  const ctx = useContext(TripSpendContext);
+  if (!ctx) throw new Error('useTripSpend must be used within TripSpendProvider');
+  return ctx;
+}

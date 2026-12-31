@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --ts-bg: #f2f5f9;
+  --ts-surface: #ffffff;
+  --ts-surface-2: #f4f7fb;
+  --ts-surface-hover: #ebf0f6;
+  --ts-dock: #ffffff;
+  --ts-border: rgba(15, 23, 42, 0.08);
+  --ts-border-strong: rgba(15, 23, 42, 0.14);
+  --ts-text: #111b27;
+  --ts-text-secondary: #435467;
+  --ts-text-muted: #6c7f93;
+  --ts-pill-bg: #dcfce7;
+  --ts-pill-text: #15803d;
+  --ts-emerald: #3dbb74;
+  --ts-emerald-strong: #29a35e;
+  --ts-shadow-card: 0 8px 28px rgba(15, 23, 42, 0.06);
+  --ts-shadow-hero: 0 18px 40px rgba(45, 184, 108, 0.28);
+}
+
+.dark {
+  --ts-bg: #18222c;
+  --ts-surface: #1e2b38;
+  --ts-surface-2: #283747;
+  --ts-surface-hover: #304254;
+  --ts-dock: #121a23;
+  --ts-border: rgba(255, 255, 255, 0.065);
+  --ts-border-strong: rgba(255, 255, 255, 0.12);
+  --ts-text: #f3f7fb;
+  --ts-text-secondary: #b9c7d6;
+  --ts-text-muted: #8295a8;
+  --ts-pill-bg: #277f59;
+  --ts-pill-text: #c6ffe2;
+  --ts-emerald: #44c47d;
+  --ts-emerald-strong: #2fa966;
+  --ts-shadow-card: 0 10px 26px rgba(0, 0, 0, 0.22);
+  --ts-shadow-hero: 0 16px 38px rgba(46, 190, 111, 0.22);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--ts-bg);
+  color: var(--ts-text);
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature emerald hero card inspired by uploaded design */
+.hero-emerald-card {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(128deg, #27ad63 0%, #3ec379 48%, #63d893 100%);
+  box-shadow: var(--ts-shadow-hero);
+}
+
+.hero-bokeh {
+  position: absolute;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+
+.hero-bokeh-soft {
+  position: absolute;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+/* Hide scrollbars cleanly for horizontal category tile rail */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle custom scrollbars for desktop panels */
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 9999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .print-card {
+    box-shadow: none !important;
+    border: 1px solid #d1d5db !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+}
